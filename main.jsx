@@ -1,836 +1,859 @@
 
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import "./style.css";
 
-function fmtTime(seconds) {
-  if (!Number.isFinite(seconds) || seconds < 0) return "00:00";
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  const s = Math.floor(seconds % 60);
+const fmtTime = (s) => {
+  if (!Number.isFinite(s) || s <= 0) return "—";
 
-  return h > 0
-    ? `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
-    : `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-}
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = Math.floor(s % 60);
 
-function fmtPace(secondsPerKm) {
-  if (!Number.isFinite(secondsPerKm) || secondsPerKm <= 0) return "--:--";
-  const min = Math.floor(secondsPerKm / 60);
-  const sec = Math.floor(secondsPerKm % 60);
-  return `${min}:${String(sec).padStart(2, "0")}`;
-}
+  return h
+    ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`
+    : `${m}:${String(sec).padStart(2, "0")}`;
+};
 
-function fmtKm(meters) {
+const fmtPace = (s) => {
+  if (!s || !Number.isFinite(s)) return "—";
+
+  return `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
+};
+
+const fmtKm = (meters) => {
+  if (!Number.isFinite(meters)) return "0.00";
   return (meters / 1000).toFixed(2);
-}
+};
 
-function haversine(a, b) {
-  const R = 6371000;
-  const rad = (v) => (v * Math.PI) / 180;
+function parseGPX(txt) {
+  const doc = new DOMParser().parseFromString(txt, "application/xml");
 
-  const dLat = rad(b.lat - a.lat);
-  const dLon = rad(b.lon - a.lon);
-
-  const x =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(rad(a.lat)) *
-      Math.cos(rad(b.lat)) *
-      Math.sin(dLon / 2) ** 2;
-
-  return 2 * R * Math.asin(Math.sqrt(x));
-}
-
-function parseGPX(xmlText) {
-  const parser = new DOMParser();
-  const xml = parser.parseFromString(xmlText, "application/xml");
-
-  if (xml.querySelector("parsererror")) {
-    throw new Error("File GPX tidak valid.");
+  if (doc.querySelector("parsererror")) {
+    throw Error("File GPX tidak valid.");
   }
 
-  const nodes = [
-    ...xml.querySelectorAll("trkpt"),
-    ...xml.querySelectorAll("rtept"),
-  ];
+  const nodes = [...doc.querySelectorAll("trkpt, rtept")];
 
-  if (!nodes.length) {
-    throw new Error("Tidak ditemukan titik koordinat dalam file GPX.");
+  if (nodes.length < 2) {
+    throw Error("GPX harus memiliki minimal 2 titik GPS.");
   }
 
-  const points = nodes
-    .map((node) => {
-      const lat = Number(node.getAttribute("lat"));
-      const lon = Number(node.getAttribute("lon"));
-      const ele = Number(node.querySelector("ele")?.textContent);
-      const timeText = node.querySelector("time")?.textContent;
-
-      return {
-        lat,
-        lon,
-        ele: Number.isFinite(ele) ? ele : 0,
-        time: timeText ? new Date(timeText).getTime() : null,
-      };
-    })
+  let pts = nodes
+    .map((n) => ({
+      lat: Number(n.getAttribute("lat")),
+      lon: Number(n.getAttribute("lon")),
+      ele: Number(n.querySelector("ele")?.textContent) || 0,
+      time: n.querySelector("time")?.textContent || null,
+    }))
     .filter(
-      (point) =>
-        Number.isFinite(point.lat) &&
-        Number.isFinite(point.lon) &&
-        Math.abs(point.lat) <= 90 &&
-        Math.abs(point.lon) <= 180
+      (p) =>
+        Number.isFinite(p.lat) &&
+        Number.isFinite(p.lon) &&
+        Math.abs(p.lat) <= 90 &&
+        Math.abs(p.lon) <= 180
     );
 
-  if (points.length < 2) {
-    throw new Error("Data koordinat GPX terlalu sedikit.");
+  if (pts.length < 2) {
+    throw Error("Koordinat GPS tidak mencukupi.");
   }
 
-  let distance = 0;
+  const hav = (a, b) => {
+    const R = 6371000;
+    const rad = Math.PI / 180;
+
+    const dLat = (b.lat - a.lat) * rad;
+    const dLon = (b.lon - a.lon) * rad;
+
+    const x =
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos(a.lat * rad) *
+        Math.cos(b.lat * rad) *
+        Math.sin(dLon / 2) ** 2;
+
+    return 2 * R * Math.asin(Math.sqrt(x));
+  };
+
+  let cumulative = 0;
   let elevationGain = 0;
 
-  points[0].distance = 0;
+  pts = pts.map((p, i) => {
+    if (i > 0) {
+      cumulative += hav(pts[i - 1], p);
 
-  for (let i = 1; i < points.length; i++) {
-    const segment = haversine(points[i - 1], points[i]);
-
-    distance += segment;
-    points[i].distance = distance;
-
-    const elevationDiff = points[i].ele - points[i - 1].ele;
-
-    if (elevationDiff > 0) {
-      elevationGain += elevationDiff;
+      const elevationDiff = p.ele - pts[i - 1].ele;
+      if (elevationDiff > 0) elevationGain += elevationDiff;
     }
-  }
 
-  const validTimes = points
-    .map((point) => point.time)
-    .filter((time) => Number.isFinite(time));
+    return {
+      ...p,
+      d: cumulative,
+    };
+  });
 
-  let duration = 0;
+  const validTimes = pts
+    .map((p) => p.time ? new Date(p.time).getTime() : null)
+    .filter(Number.isFinite);
 
-  if (validTimes.length >= 2) {
-    duration = Math.max(
-      0,
-      (validTimes[validTimes.length - 1] - validTimes[0]) / 1000
-    );
-  }
+  const hasTime = validTimes.length > 1;
 
-  const pace = distance > 0 && duration > 0
-    ? duration / (distance / 1000)
+  const seconds = hasTime
+    ? Math.max(0, (validTimes[validTimes.length - 1] - validTimes[0]) / 1000)
     : 0;
 
   return {
-    points,
-    distance,
-    duration,
-    pace,
+    points: pts,
+    distance: cumulative,
+    duration: seconds,
+    pace: cumulative > 0 ? seconds / (cumulative / 1000) : 0,
     elevationGain,
+    hasTime,
+    name: doc.querySelector("name")?.textContent || "GPX Activity",
   };
 }
 
-function interpolatePoint(points, progress) {
-  if (!points.length) return null;
-
-  const totalDistance = points[points.length - 1].distance;
-  const targetDistance = totalDistance * progress;
-
-  let low = 0;
-  let high = points.length - 1;
-
-  while (low < high) {
-    const mid = Math.floor((low + high) / 2);
-
-    if (points[mid].distance < targetDistance) {
-      low = mid + 1;
-    } else {
-      high = mid;
-    }
-  }
-
-  const current = points[low];
-  const previous = points[Math.max(0, low - 1)];
-
-  const span = current.distance - previous.distance;
-  const ratio = span > 0
-    ? (targetDistance - previous.distance) / span
-    : 0;
-
-  return {
-    lat: previous.lat + (current.lat - previous.lat) * ratio,
-    lon: previous.lon + (current.lon - previous.lon) * ratio,
-  };
-}
-
-function roundedRect(ctx, x, y, width, height, radius) {
-  const r = Math.min(radius, width / 2, height / 2);
-
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + width, y, x + width, y + height, r);
-  ctx.arcTo(x + width, y + height, x, y + height, r);
-  ctx.arcTo(x, y + height, x, y, r);
-  ctx.arcTo(x, y, x + width, y, r);
-  ctx.closePath();
-}
-
-function Runframe() {
-  const [activity, setActivity] = useState(null);
+function App() {
   const [fileName, setFileName] = useState("");
-  const [title, setTitle] = useState("MY RUN");
-  const [subtitle, setSubtitle] = useState("EVERY STEP COUNTS");
-  const [duration, setDuration] = useState(30);
-  const [accent, setAccent] = useState("#ffffff");
-  const [style, setStyle] = useState("minimal");
-  const [progress, setProgress] = useState(0);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [isExporting, setIsExporting] = useState(false);
-  const [exportFormat, setExportFormat] = useState("webm");
+  const [activity, setActivity] = useState(null);
   const [error, setError] = useState("");
-  const [exportMessage, setExportMessage] = useState("");
+  const [duration, setDuration] = useState(30);
+  const [style, setStyle] = useState("night");
+  const [accent, setAccent] = useState("#b9ff36");
+  const [title, setTitle] = useState("MORNING RUN");
+  const [subtitle, setSubtitle] = useState("YOUR RUN.\nYOUR FILM.");
+  const [isExport, setIsExport] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [exportFormat, setExportFormat] = useState("auto");
 
-  const canvasRef = useRef(null);
   const mapRef = useRef(null);
-  const mapInstanceRef = useRef(null);
-  const animationRef = useRef(null);
-  const startTimeRef = useRef(null);
+  const mapObj = useRef(null);
+  const routeLayerRef = useRef(null);
 
-  const width = 1080;
-  const height = 1920;
-
-  const paint = useCallback(
-    (currentProgress) => {
-      const canvas = canvasRef.current;
-      if (!canvas || !activity) return;
-
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-
-      const points = activity.points;
-      const totalDistance = activity.distance;
-
-      // Bersihkan canvas tanpa menggambar background.
-      // Area kosong tetap transparan.
-      ctx.clearRect(0, 0, width, height);
-
-      if (!points || points.length < 2) return;
-
-      const padding = 110;
-
-      let minLat = Infinity;
-      let maxLat = -Infinity;
-      let minLon = Infinity;
-      let maxLon = -Infinity;
-
-      for (const point of points) {
-        minLat = Math.min(minLat, point.lat);
-        maxLat = Math.max(maxLat, point.lat);
-        minLon = Math.min(minLon, point.lon);
-        maxLon = Math.max(maxLon, point.lon);
-      }
-
-      const latRange = Math.max(maxLat - minLat, 0.00001);
-      const lonRange = Math.max(maxLon - minLon, 0.00001);
-
-      const mapWidth = width - padding * 2;
-      const mapHeight = height * 0.55;
-
-      const scale = Math.min(
-        mapWidth / lonRange,
-        mapHeight / latRange
-      );
-
-      const centerX = width / 2;
-      const centerY = height * 0.45;
-
-      const project = (point) => ({
-        x: centerX + (point.lon - (minLon + maxLon) / 2) * scale,
-        y: centerY - (point.lat - (minLat + maxLat) / 2) * scale,
-      });
-
-      const targetDistance = totalDistance * currentProgress;
-
-      // Cari titik terakhir yang sudah dilewati animasi.
-      let lastIndex = 0;
-
-      while (
-        lastIndex < points.length - 1 &&
-        points[lastIndex + 1].distance <= targetDistance
-      ) {
-        lastIndex++;
-      }
-
-      const visiblePoints = points.slice(0, lastIndex + 1);
-
-      const currentPoint = interpolatePoint(
-        points,
-        currentProgress
-      );
-
-      // Garis hanya muncul ketika animasi sudah mulai.
-      if (currentProgress > 0 && currentPoint) {
-        ctx.save();
-
-        ctx.beginPath();
-
-        const first = project(points[0]);
-        ctx.moveTo(first.x, first.y);
-
-        for (let i = 1; i < visiblePoints.length; i++) {
-          const p = project(visiblePoints[i]);
-          ctx.lineTo(p.x, p.y);
-        }
-
-        const currentProjected = project(currentPoint);
-        ctx.lineTo(currentProjected.x, currentProjected.y);
-
-        ctx.lineCap = "round";
-        ctx.lineJoin = "round";
-        ctx.lineWidth = 12;
-        ctx.strokeStyle = accent;
-        ctx.shadowColor = accent;
-        ctx.shadowBlur = 20;
-        ctx.stroke();
-
-        ctx.restore();
-
-        // Satu titik bergerak di ujung garis.
-        ctx.save();
-
-        ctx.beginPath();
-        ctx.arc(
-          currentProjected.x,
-          currentProjected.y,
-          13,
-          0,
-          Math.PI * 2
-        );
-
-        ctx.fillStyle = accent;
-        ctx.shadowColor = accent;
-        ctx.shadowBlur = 25;
-        ctx.fill();
-
-        ctx.restore();
-      }
-
-      // Judul dan statistik.
-      // Tidak ada kotak/background agar overlay tetap transparan.
-      ctx.save();
-
-      ctx.textAlign = "center";
-      ctx.fillStyle = "#ffffff";
-      ctx.shadowColor = "rgba(0,0,0,0.7)";
-      ctx.shadowBlur = 10;
-
-      ctx.font = "bold 76px Arial";
-      ctx.fillText(title.toUpperCase(), width / 2, 150);
-
-      ctx.font = "32px Arial";
-      ctx.fillText(subtitle.toUpperCase(), width / 2, 205);
-
-      ctx.shadowBlur = 8;
-
-      const statsY = height - 420;
-
-      ctx.font = "bold 82px Arial";
-      ctx.fillText(
-        fmtKm(totalDistance),
-        width / 2,
-        statsY
-      );
-
-      ctx.font = "30px Arial";
-      ctx.fillText("KILOMETERS", width / 2, statsY + 55);
-
-      ctx.font = "bold 64px Arial";
-      ctx.fillText(
-        fmtTime(activity.duration),
-        width / 2,
-        statsY + 155
-      );
-
-      ctx.font = "30px Arial";
-      ctx.fillText("DURATION", width / 2, statsY + 205);
-
-      ctx.font = "bold 58px Arial";
-      ctx.fillText(
-        fmtPace(activity.pace),
-        width / 2,
-        statsY + 305
-      );
-
-      ctx.font = "30px Arial";
-      ctx.fillText("AVG PACE / KM", width / 2, statsY + 355);
-
-      ctx.restore();
-
-      // Footer
-      ctx.save();
-      ctx.textAlign = "center";
-      ctx.font = "26px Arial";
-      ctx.fillStyle = "#ffffff";
-      ctx.shadowColor = "rgba(0,0,0,0.7)";
-      ctx.shadowBlur = 8;
-      ctx.fillText("POWERED BY RUNFRAME", width / 2, height - 80);
-      ctx.restore();
-    },
-    [activity, accent, title, subtitle]
-  );
+  const previewRef = useRef(null);
+  const renderRef = useRef(null);
+  const activityRef = useRef(activity);
 
   useEffect(() => {
-    paint(progress);
-  }, [paint, progress]);
+    activityRef.current = activity;
+  }, [activity]);
 
+  // Initialize map
   useEffect(() => {
-    if (!activity || !mapRef.current || mapInstanceRef.current) return;
+    if (!mapRef.current || mapObj.current) return;
 
     const map = L.map(mapRef.current, {
-      zoomControl: true,
-    });
+      zoomControl: false,
+      attributionControl: false,
+    }).setView([-6.2, 106.8], 13);
 
-    mapInstanceRef.current = map;
+    L.tileLayer(
+      "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
+      {
+        maxZoom: 19,
+        subdomains: "abcd",
+        attribution: "© OpenStreetMap © CARTO",
+      }
+    ).addTo(map);
 
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: "&copy; OpenStreetMap",
-    }).addTo(map);
+    mapObj.current = map;
 
-    const coordinates = activity.points.map((point) => [
-      point.lat,
-      point.lon,
-    ]);
-
-    const line = L.polyline(coordinates, {
-      color: accent,
-      weight: 4,
-    }).addTo(map);
-
-    map.fitBounds(line.getBounds(), {
-      padding: [30, 30],
-    });
+    routeLayerRef.current = L.layerGroup().addTo(map);
 
     return () => {
       map.remove();
-      mapInstanceRef.current = null;
-    };
-  }, [activity, accent]);
-
-  useEffect(() => {
-    return () => {
-      if (animationRef.current) {
-        cancelAnimationFrame(animationRef.current);
-      }
+      mapObj.current = null;
+      routeLayerRef.current = null;
     };
   }, []);
 
-  function handleFile(event) {
-    const file = event.target.files?.[0];
+  // Update route map
+  useEffect(() => {
+    const map = mapObj.current;
+    const layer = routeLayerRef.current;
 
+    if (!map || !layer) return;
+
+    layer.clearLayers();
+
+    if (!activity) return;
+
+    const latlng = activity.points.map((p) => [p.lat, p.lon]);
+
+    const route = L.polyline(latlng, {
+      color: accent,
+      weight: 5,
+      opacity: 0.95,
+      lineCap: "round",
+      lineJoin: "round",
+    }).addTo(layer);
+
+    map.fitBounds(route.getBounds(), {
+      padding: [35, 35],
+    });
+
+    setTimeout(() => map.invalidateSize(), 100);
+  }, [activity, accent]);
+
+  // Preview displays the completed composition without route dots.
+  useEffect(() => {
+    drawPreview();
+  }, [activity, duration, style, accent, title, subtitle]);
+
+  function drawPreview() {
+    const canvas = previewRef.current;
+    if (!canvas) return;
+
+    const ctx = canvas.getContext("2d");
+
+    paint(
+      ctx,
+      canvas.width,
+      canvas.height,
+      activityRef.current,
+      1,
+      style,
+      accent,
+      title,
+      subtitle,
+      false
+    );
+  }
+
+  const load = async (file) => {
     if (!file) return;
 
-    setError("");
-    setExportMessage("");
+    try {
+      const data = parseGPX(await file.text());
 
-    if (!file.name.toLowerCase().endsWith(".gpx")) {
-      setError("Silakan pilih file dengan format GPX.");
-      return;
+      setActivity(data);
+      setFileName(file.name);
+      setError("");
+      setProgress(0);
+      setTitle(data.name.toUpperCase().slice(0, 28));
+    } catch (e) {
+      setError(e.message || "Gagal membaca file GPX.");
+      setActivity(null);
+      setFileName("");
     }
-
-    const reader = new FileReader();
-
-    reader.onload = () => {
-      try {
-        const result = parseGPX(reader.result);
-
-        setActivity(result);
-        setFileName(file.name);
-        setProgress(0);
-        setIsPlaying(false);
-
-        if (animationRef.current) {
-          cancelAnimationFrame(animationRef.current);
-        }
-      } catch (err) {
-        setError(err.message || "Gagal membaca file GPX.");
-      }
-    };
-
-    reader.onerror = () => {
-      setError("File tidak dapat dibaca.");
-    };
-
-    reader.readAsText(file);
-  }
-
-  function playAnimation() {
-    if (!activity) {
-      setError("Import file GPX terlebih dahulu.");
-      return;
-    }
-
-    if (animationRef.current) {
-      cancelAnimationFrame(animationRef.current);
-    }
-
-    setProgress(0);
-    setIsPlaying(true);
-    startTimeRef.current = null;
-
-    const animate = (timestamp) => {
-      if (!startTimeRef.current) {
-        startTimeRef.current = timestamp;
-      }
-
-      const elapsed = (timestamp - startTimeRef.current) / 1000;
-      const nextProgress = Math.min(elapsed / duration, 1);
-
-      setProgress(nextProgress);
-
-      if (nextProgress < 1) {
-        animationRef.current = requestAnimationFrame(animate);
-      } else {
-        setIsPlaying(false);
-      }
-    };
-
-    animationRef.current = requestAnimationFrame(animate);
-  }
-
-  function pauseAnimation() {
-    if (animationRef.current) {
-      cancelAnimationFrame(animationRef.current);
-    }
-
-    setIsPlaying(false);
-  }
-
-  function resetAnimation() {
-    if (animationRef.current) {
-      cancelAnimationFrame(animationRef.current);
-    }
-
-    setProgress(0);
-    setIsPlaying(false);
-  }
+  };
 
   async function exportVideo() {
-    const canvas = canvasRef.current;
+    if (!activity || isExport) return;
 
-    if (!canvas || !activity) {
-      setError("Import GPX terlebih dahulu.");
+    const canvas = renderRef.current;
+
+    if (!canvas || !canvas.captureStream || !window.MediaRecorder) {
+      setError("Browser tidak mendukung fitur video recording.");
       return;
     }
 
-    if (!canvas.captureStream || !window.MediaRecorder) {
-      setError(
-        "Browser ini belum mendukung perekaman video canvas. Coba gunakan browser desktop."
-      );
-      return;
+    const ctx = canvas.getContext("2d");
+    const fps = 30;
+    const total = duration * fps;
+    const stream = canvas.captureStream(fps);
+
+    let mime = "";
+
+    if (
+      exportFormat === "mp4" &&
+      MediaRecorder.isTypeSupported("video/mp4")
+    ) {
+      mime = "video/mp4";
+    } else if (exportFormat === "auto") {
+      mime = MediaRecorder.isTypeSupported("video/mp4")
+        ? "video/mp4"
+        : MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+          ? "video/webm;codecs=vp9"
+          : "video/webm";
+    } else {
+      mime = "video/webm";
     }
 
-    setError("");
-    setExportMessage("");
-    setIsExporting(true);
+    if (!MediaRecorder.isTypeSupported(mime)) {
+      mime = "video/webm";
+    }
+
+    let recorder;
 
     try {
-      const stream = canvas.captureStream(30);
-
-      const mimeCandidates =
-        exportFormat === "webm"
-          ? [
-              "video/webm;codecs=vp9",
-              "video/webm;codecs=vp8",
-              "video/webm",
-            ]
-          : [
-              "video/mp4",
-              "video/webm;codecs=vp9",
-              "video/webm",
-            ];
-
-      const mimeType = mimeCandidates.find((type) =>
-        MediaRecorder.isTypeSupported(type)
-      );
-
-      if (!mimeType) {
-        throw new Error("Format video tidak didukung browser.");
-      }
-
-      const recorder = new MediaRecorder(stream, {
-        mimeType,
+      recorder = new MediaRecorder(stream, {
+        mimeType: mime,
         videoBitsPerSecond: 8000000,
       });
+    } catch (e) {
+      stream.getTracks().forEach((track) => track.stop());
+      setError("Format video tidak didukung browser ini.");
+      return;
+    }
 
-      const chunks = [];
+    const chunks = [];
 
-      recorder.ondataavailable = (event) => {
-        if (event.data && event.data.size > 0) {
-          chunks.push(event.data);
-        }
-      };
+    recorder.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) {
+        chunks.push(e.data);
+      }
+    };
 
-      recorder.onerror = () => {
-        setError("Terjadi kesalahan saat merekam video.");
-        setIsExporting(false);
-        stream.getTracks().forEach((track) => track.stop());
-      };
+    recorder.onerror = () => {
+      setIsExport(false);
+      setError("Terjadi kesalahan saat merekam video.");
+      stream.getTracks().forEach((track) => track.stop());
+    };
 
-      recorder.onstop = () => {
-        const blob = new Blob(chunks, {
-          type: mimeType,
-        });
+    recorder.onstop = () => {
+      const blob = new Blob(chunks, {
+        type: recorder.mimeType,
+      });
 
-        const extension = mimeType.includes("mp4")
-          ? "mp4"
-          : "webm";
+      const ext = blob.type.includes("mp4") ? "mp4" : "webm";
+      const url = URL.createObjectURL(blob);
 
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `RUNFRAME-${fileName.replace(/\.gpx$/i, "") || "RUN"}-${duration}s.${ext}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
 
-        link.href = url;
-        link.download = `runframe-${Date.now()}.${extension}`;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 3000);
 
-        setTimeout(() => URL.revokeObjectURL(url), 10000);
+      stream.getTracks().forEach((track) => track.stop());
 
-        stream.getTracks().forEach((track) => track.stop());
+      setIsExport(false);
+      setProgress(100);
+    };
 
-        setIsExporting(false);
-        setExportMessage(
-          `Video berhasil dibuat dalam format ${extension.toUpperCase()}.`
+    setError("");
+    setIsExport(true);
+    setProgress(0);
+
+    // First frame: transparent background and no route.
+    paint(ctx, canvas.width, canvas.height, activity, 0, style, accent, title, subtitle, true);
+
+    recorder.start(250);
+
+    try {
+      for (let i = 0; i <= total; i++) {
+        const t = i / total;
+
+        paint(
+          ctx,
+          canvas.width,
+          canvas.height,
+          activity,
+          t,
+          style,
+          accent,
+          title,
+          subtitle,
+          true
         );
-      };
 
-      setProgress(0);
+        setProgress(Math.round(t * 100));
 
-      // Beri browser waktu menggambar frame pertama.
-      paint(0);
+        await new Promise((resolve) =>
+          setTimeout(resolve, 1000 / fps)
+        );
+      }
 
-      recorder.start();
+      recorder.stop();
+    } catch (e) {
+      if (recorder.state !== "inactive") recorder.stop();
 
-      const start = performance.now();
+      stream.getTracks().forEach((track) => track.stop());
 
-      const renderExport = (now) => {
-        const elapsed = (now - start) / 1000;
-        const nextProgress = Math.min(elapsed / duration, 1);
-
-        paint(nextProgress);
-        setProgress(nextProgress);
-
-        if (nextProgress < 1) {
-          requestAnimationFrame(renderExport);
-        } else {
-          setTimeout(() => recorder.stop(), 300);
-        }
-      };
-
-      requestAnimationFrame(renderExport);
-    } catch (err) {
-      setError(err.message || "Gagal export video.");
-      setIsExporting(false);
+      setIsExport(false);
+      setError("Export video gagal.");
     }
   }
 
   return (
     <div className="app">
-      <header className="app-header">
-        <h1>RUNFRAME</h1>
-        <p>Turn your run into a story.</p>
+      <header className="topbar">
+        <a className="brand" href="#">
+          <span className="brandmark">R</span>
+          <span>
+            RUN<span className="lime">FRAME</span>
+          </span>
+        </a>
+
+        <div className="top-right">
+          <span className="badge">
+            <i /> GPX VIDEO STUDIO
+          </span>
+
+          <button
+            className="ghost"
+            onClick={() => document.getElementById("file").click()}
+          >
+            ＋ Import GPX
+          </button>
+        </div>
       </header>
 
-      <main className="app-content">
-        <section className="panel">
-          <h2>1. Import GPX</h2>
+      <main>
+        <section className="hero">
+          <div className="eyebrow">
+            RUNFRAME STUDIO <span>•</span> VERSION 1.0
+          </div>
 
-          <input
-            type="file"
-            accept=".gpx,application/gpx+xml"
-            onChange={handleFile}
-          />
+          <h1>
+            Your run.
+            <br />
+            <em>Your film.</em>
+          </h1>
 
-          {fileName && (
-            <p className="file-name">
-              File: {fileName}
-            </p>
-          )}
-
-          {error && (
-            <p className="error-message">
-              {error}
-            </p>
-          )}
-
-          {exportMessage && (
-            <p className="success-message">
-              {exportMessage}
-            </p>
-          )}
+          <p>
+            Turn your GPS activity into a cinematic running recap.
+            <br />
+            Made for runners, built for creators.
+          </p>
         </section>
 
-        {activity && (
-          <>
-            <section className="panel">
-              <h2>2. Activity</h2>
-
-              <div className="stats-grid">
-                <div>
-                  <strong>{fmtKm(activity.distance)} km</strong>
-                  <span>Distance</span>
-                </div>
-
-                <div>
-                  <strong>{fmtTime(activity.duration)}</strong>
-                  <span>Duration</span>
-                </div>
-
-                <div>
-                  <strong>{fmtPace(activity.pace)}</strong>
-                  <span>Avg pace</span>
-                </div>
-
-                <div>
-                  <strong>
-                    {Math.round(activity.elevationGain)} m
-                  </strong>
-                  <span>Elevation gain</span>
-                </div>
+        <div className="workspace">
+          <section className="panel editor">
+            <div className="panel-head">
+              <div>
+                <small>01 / ACTIVITY</small>
+                <h2>Import your run</h2>
               </div>
-            </section>
+              <span className="step">GPX</span>
+            </div>
 
-            <section className="panel">
-              <h2>3. Customize</h2>
+            <label className="upload" htmlFor="file">
+              <div className="upload-icon">↥</div>
+              <b>{fileName || "Drop GPX file here"}</b>
+              <span>or browse files · GPX format</span>
 
-              <label>
-                Title
-                <input
-                  value={title}
-                  onChange={(event) => setTitle(event.target.value)}
-                />
-              </label>
-
-              <label>
-                Subtitle
-                <input
-                  value={subtitle}
-                  onChange={(event) => setSubtitle(event.target.value)}
-                />
-              </label>
-
-              <label>
-                Line color
-                <input
-                  type="color"
-                  value={accent}
-                  onChange={(event) => setAccent(event.target.value)}
-                />
-              </label>
-
-              <label>
-                Animation duration (seconds)
-                <input
-                  type="number"
-                  min="5"
-                  max="180"
-                  value={duration}
-                  onChange={(event) =>
-                    setDuration(
-                      Math.max(5, Math.min(180, Number(event.target.value) || 30))
-                    )
-                  }
-                />
-              </label>
-
-              <label>
-                Export format
-                <select
-                  value={exportFormat}
-                  onChange={(event) => setExportFormat(event.target.value)}
-                >
-                  <option value="webm">WebM</option>
-                  <option value="mp4">MP4 (if supported)</option>
-                </select>
-              </label>
-            </section>
-
-            <section className="panel">
-              <h2>4. Route map</h2>
-              <div
-                ref={mapRef}
-                className="map-container"
+              <input
+                id="file"
+                type="file"
+                accept=".gpx,application/gpx+xml,application/xml,text/xml"
+                onChange={(e) => load(e.target.files?.[0])}
               />
-            </section>
+            </label>
 
-            <section className="panel">
-              <h2>5. Video preview</h2>
+            {error && <div className="error">{error}</div>}
 
+            {activity && (
+              <div className="activity-chip">
+                <span className="check">✓</span>
+
+                <div>
+                  <b>{fileName}</b>
+                  <small>
+                    {activity.points.length.toLocaleString()} GPS points loaded
+                  </small>
+                </div>
+
+                <button
+                  onClick={() => {
+                    setActivity(null);
+                    setFileName("");
+                    setProgress(0);
+                    setError("");
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            )}
+
+            <div className="divider" />
+
+            <div className="panel-head">
+              <div>
+                <small>02 / VIDEO</small>
+                <h2>Film settings</h2>
+              </div>
+            </div>
+
+            <div className="field">
+              <label>Duration</label>
+
+              <div className="choice">
+                {[10, 15, 30, 45, 60].map((n) => (
+                  <button
+                    key={n}
+                    className={duration === n ? "selected" : ""}
+                    onClick={() => setDuration(n)}
+                  >
+                    {n}s
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="field">
+              <label>Visual style</label>
+
+              <div className="style-cards">
+                <button
+                  className={style === "night" ? "active" : ""}
+                  onClick={() => setStyle("night")}
+                >
+                  <span className="swatch night" />
+                  <b>Night mode</b>
+                  <small>Dark cinematic</small>
+                </button>
+
+                <button
+                  className={style === "light" ? "active" : ""}
+                  onClick={() => setStyle("light")}
+                >
+                  <span className="swatch light" />
+                  <b>Clean</b>
+                  <small>Minimal bright</small>
+                </button>
+              </div>
+            </div>
+
+            <div className="field">
+              <label>Accent color</label>
+
+              <div className="colors">
+                {["#b9ff36", "#55d9ff", "#ff735c", "#c69cff", "#ffffff"].map((c) => (
+                  <button
+                    key={c}
+                    className={accent === c ? "chosen" : ""}
+                    style={{ background: c }}
+                    onClick={() => setAccent(c)}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <div className="field">
+              <label>Video title</label>
+              <input
+                value={title}
+                onChange={(e) => setTitle(e.target.value.slice(0, 30))}
+                maxLength={30}
+              />
+            </div>
+
+            <div className="field">
+              <label>Tagline</label>
+              <input
+                value={subtitle}
+                onChange={(e) => setSubtitle(e.target.value.slice(0, 40))}
+                maxLength={40}
+              />
+            </div>
+
+            <div className="field">
+              <label>Export format</label>
+              <select
+                value={exportFormat}
+                onChange={(e) => setExportFormat(e.target.value)}
+              >
+                <option value="auto">Auto (recommended)</option>
+                <option value="mp4">MP4 (if supported)</option>
+                <option value="webm">WebM</option>
+              </select>
+            </div>
+
+            <button
+              className="export"
+              disabled={!activity || isExport}
+              onClick={exportVideo}
+            >
+              {isExport ? (
+                <>
+                  <span className="spin" />
+                  Rendering {progress}%
+                </>
+              ) : (
+                <>✦ &nbsp;Export video</>
+              )}
+            </button>
+
+            {isExport && (
+              <div className="progress">
+                <span style={{ width: `${progress}%` }} />
+              </div>
+            )}
+
+            <p className="privacy">
+              🔒 Your GPX stays in this browser.
+              <br />
+              Video renders locally.
+            </p>
+          </section>
+
+          <section className="preview-panel">
+            <div className="preview-header">
+              <div>
+                <small>03 / PREVIEW</small>
+                <h2>Video composition</h2>
+              </div>
+
+              <span className="ratio">9:16 · 1080P</span>
+            </div>
+
+            <div className="preview-wrap">
               <div className="video-frame">
                 <canvas
-                  ref={canvasRef}
-                  width={width}
-                  height={height}
+                  ref={previewRef}
+                  width="360"
+                  height="640"
                 />
+                <div className="frame-label">PREVIEW</div>
+              </div>
+            </div>
+
+            <div className="stats-row">
+              {[
+                ["DISTANCE", activity ? fmtKm(activity.distance) + " km" : "—"],
+                ["DURATION", activity ? fmtTime(activity.duration) : "—"],
+                ["AVG PACE", activity ? fmtPace(activity.pace) + "/km" : "—"],
+                ["ELEVATION", activity ? Math.round(activity.elevationGain) + " m" : "—"],
+              ].map(([label, val]) => (
+                <div className="stat" key={label}>
+                  <small>{label}</small>
+                  <b>{val}</b>
+                </div>
+              ))}
+            </div>
+
+            <div className="mapbox">
+              <div className="map-head">
+                <b>Route overview</b>
+                <span>LIVE MAP</span>
               </div>
 
-              <div className="progress-track">
-                <div
-                  className="progress-fill"
-                  style={{
-                    width: `${progress * 100}%`,
-                  }}
-                />
+              <div ref={mapRef} className="map" />
+
+              <div className="map-foot">
+                {activity
+                  ? `${activity.points[0].lat.toFixed(4)}, ${activity.points[0].lon.toFixed(4)} · ${activity.points.length} points`
+                  : "Import GPX to view your route"}
               </div>
+            </div>
+          </section>
+        </div>
 
-              <p className="progress-label">
-                {Math.round(progress * 100)}%
-              </p>
-
-              <div className="control-buttons">
-                <button
-                  onClick={playAnimation}
-                  disabled={isPlaying || isExporting}
-                >
-                  Play
-                </button>
-
-                <button
-                  onClick={pauseAnimation}
-                  disabled={!isPlaying}
-                >
-                  Pause
-                </button>
-
-                <button
-                  onClick={resetAnimation}
-                  disabled={isExporting}
-                >
-                  Reset
-                </button>
-              </div>
-
-              <button
-                className="export-button"
-                onClick={exportVideo}
-                disabled={isExporting}
-              >
-                {isExporting ? "Exporting..." : "Export Video"}
-              </button>
-            </section>
-          </>
-        )}
+        <footer>
+          <span>RUNFRAME © 2026</span>
+          <span>BUILT FOR THE RUNNING COMMUNITY</span>
+        </footer>
       </main>
 
-      <footer className="app-footer">
-        RUNFRAME · RUN YOUR STORY
-      </footer>
+      <canvas
+        ref={renderRef}
+        width="1080"
+        height="1920"
+        className="hidden-canvas"
+      />
     </div>
   );
 }
 
-createRoot(document.getElementById("root")).render(
-  <React.StrictMode>
-    <Runframe />
-  </React.StrictMode>
-);
+// TRANSPARENT CANVAS + PROGRESSIVE ROUTE DRAWING
+function paint(ctx, w, h, a, t, theme, accent, title, subtitle, showHead = true) {
+  const light = theme === "light";
+  const fg = light ? "#151914" : "#f4f7f1";
+  const muted = light ? "#747a72" : "#a2ada3";
+  const bg = light ? "#f5f5f0" : "#080c0a";
+
+  // Clear canvas. Do not paint a background, gradient, or grid.
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.save();
+
+  // Header
+  ctx.textAlign = "left";
+  ctx.shadowColor = light
+    ? "rgba(255,255,255,0.8)"
+    : "rgba(0,0,0,0.7)";
+  ctx.shadowBlur = w * 0.012;
+
+  ctx.fillStyle = accent;
+  ctx.font = `700 ${w * 0.033}px Arial`;
+  ctx.fillText("RUNFRAME / GPS RUN FILM", w * 0.075, h * 0.08);
+
+  ctx.fillStyle = fg;
+  ctx.font = `800 ${w * 0.085}px Arial`;
+  ctx.fillText((title || "YOUR RUN").toUpperCase(), w * 0.075, h * 0.14);
+
+  ctx.fillStyle = muted;
+  ctx.font = `500 ${w * 0.035}px Arial`;
+
+  const subtitleLines = (subtitle || "YOUR RUN. YOUR FILM.").split("\n");
+  subtitleLines.slice(0, 2).forEach((line, index) => {
+    ctx.fillText(line.toUpperCase(), w * 0.075, h * (0.17 + index * 0.04));
+  });
+
+  ctx.restore();
+
+  // Route: only draw the portion reached by animation.
+  if (a && a.points.length > 1 && t > 0) {
+    const pts = a.points;
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+
+    for (const p of pts) {
+      minX = Math.min(minX, p.lon);
+      maxX = Math.max(maxX, p.lon);
+      minY = Math.min(minY, p.lat);
+      maxY = Math.max(maxY, p.lat);
+    }
+
+    const pad = w * 0.17;
+    const top = h * 0.23;
+    const bottom = h * 0.68;
+    const usableW = w - pad * 2;
+    const usableH = bottom - top;
+
+    const cos = Math.cos(((minY + maxY) / 2) * Math.PI / 180);
+    const dx = (maxX - minX) * cos || 1e-7;
+    const dy = maxY - minY || 1e-7;
+    const scale = Math.min(usableW / dx, usableH / dy);
+
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+
+    const xy = (p) => [
+      w / 2 + (p.lon - cx) * cos * scale,
+      h * 0.455 - (p.lat - cy) * scale,
+    ];
+
+    const targetDistance = a.distance * Math.min(1, Math.max(0, t));
+
+    let idx = 0;
+
+    while (
+      idx < pts.length - 1 &&
+      pts[idx + 1].d <= targetDistance
+    ) {
+      idx++;
+    }
+
+    const previous = pts[idx];
+    const next = pts[Math.min(idx + 1, pts.length - 1)];
+
+    const segmentDistance = next.d - previous.d;
+    const ratio = segmentDistance > 0
+      ? Math.max(0, Math.min(1, (targetDistance - previous.d) / segmentDistance))
+      : 0;
+
+    const currentPoint = {
+      lat: previous.lat + (next.lat - previous.lat) * ratio,
+      lon: previous.lon + (next.lon - previous.lon) * ratio,
+    };
+
+    const currentXY = xy(currentPoint);
+
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    // No muted full-route line underneath.
+    // Only the animated segment is visible.
+    ctx.beginPath();
+
+    const firstXY = xy(pts[0]);
+    ctx.moveTo(firstXY[0], firstXY[1]);
+
+    for (let i = 1; i <= idx; i++) {
+      const p = xy(pts[i]);
+      ctx.lineTo(p[0], p[1]);
+    }
+
+    ctx.lineTo(currentXY[0], currentXY[1]);
+
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = w * 0.013;
+    ctx.shadowColor = accent;
+    ctx.shadowBlur = w * 0.025;
+    ctx.stroke();
+
+    ctx.restore();
+
+    // Only one moving endpoint marker during export.
+    // Preview shows the completed line without any route dots.
+    if (showHead && t > 0) {
+      ctx.save();
+
+      ctx.beginPath();
+      ctx.arc(currentXY[0], currentXY[1], w * 0.018, 0, Math.PI * 2);
+
+      ctx.fillStyle = accent;
+      ctx.shadowColor = accent;
+      ctx.shadowBlur = w * 0.025;
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(currentXY[0], currentXY[1], w * 0.008, 0, Math.PI * 2);
+      ctx.fillStyle = "#ffffff";
+      ctx.fill();
+
+      ctx.restore();
+    }
+  }
+
+  // Statistics overlay
+  const distance = a ? (a.distance / 1000) * t : 0;
+  const elapsed = a ? a.duration * t : 0;
+  const pace = a?.pace ?? 0;
+  const cardY = h * 0.745;
+
+  ctx.save();
+
+  // A translucent statistics card, not a full-frame background.
+  ctx.fillStyle = light
+    ? "rgba(255,255,255,0.76)"
+    : "rgba(8,12,10,0.48)";
+
+  round(ctx, w * 0.07, cardY, w * 0.86, h * 0.16, w * 0.025);
+
+  ctx.fillStyle = muted;
+  ctx.font = `600 ${w * 0.027}px Arial`;
+  ctx.textAlign = "left";
+
+  ctx.fillText("DISTANCE", w * 0.105, cardY + h * 0.045);
+  ctx.fillText("TIME", w * 0.55, cardY + h * 0.045);
+
+  ctx.fillStyle = fg;
+  ctx.font = `800 ${w * 0.095}px Arial`;
+  ctx.fillText(distance.toFixed(2), w * 0.105, cardY + h * 0.095);
+
+  ctx.font = `800 ${w * 0.075}px Arial`;
+  ctx.fillText(fmtTime(elapsed), w * 0.55, cardY + h * 0.095);
+
+  ctx.fillStyle = muted;
+  ctx.font = `600 ${w * 0.027}px Arial`;
+  ctx.fillText("KM", w * 0.105, cardY + h * 0.12);
+  ctx.fillText("AVG PACE", w * 0.105, cardY + h * 0.145);
+
+  ctx.fillStyle = fg;
+  ctx.font = `700 ${w * 0.04}px Arial`;
+  ctx.fillText(a ? fmtPace(pace) + " /KM" : "—", w * 0.3, cardY + h * 0.145);
+
+  // Footer accent line and text
+  ctx.fillStyle = accent;
+  ctx.fillRect(w * 0.075, h * 0.94, w * 0.85, h * 0.004);
+
+  ctx.fillStyle = muted;
+  ctx.font = `600 ${w * 0.026}px Arial`;
+  ctx.textAlign = "left";
+  ctx.fillText("YOUR RUN. YOUR ROUTE. YOUR STORY.", w * 0.075, h * 0.97);
+
+  ctx.textAlign = "right";
+  ctx.fillText("RUNFRAME", w * 0.925, h * 0.97);
+
+  ctx.restore();
+}
+
+function round(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, r);
+  ctx.fill();
+}
+
+createRoot(document.getElementById("root")).render(<App />);
