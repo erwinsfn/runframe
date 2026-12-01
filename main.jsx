@@ -1,4 +1,3 @@
-
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import L from "leaflet";
@@ -7,11 +6,9 @@ import "./style.css";
 
 const fmtTime = (s) => {
   if (!Number.isFinite(s) || s <= 0) return "—";
-
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
   const sec = Math.floor(s % 60);
-
   return h
     ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`
     : `${m}:${String(sec).padStart(2, "0")}`;
@@ -19,7 +16,6 @@ const fmtTime = (s) => {
 
 const fmtPace = (s) => {
   if (!s || !Number.isFinite(s)) return "—";
-
   return `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
 };
 
@@ -30,16 +26,10 @@ const fmtKm = (meters) => {
 
 function parseGPX(txt) {
   const doc = new DOMParser().parseFromString(txt, "application/xml");
-
-  if (doc.querySelector("parsererror")) {
-    throw Error("File GPX tidak valid.");
-  }
+  if (doc.querySelector("parsererror")) throw Error("File GPX tidak valid.");
 
   const nodes = [...doc.querySelectorAll("trkpt, rtept")];
-
-  if (nodes.length < 2) {
-    throw Error("GPX harus memiliki minimal 2 titik GPS.");
-  }
+  if (nodes.length < 2) throw Error("GPX harus memiliki minimal 2 titik GPS.");
 
   let pts = nodes
     .map((n) => ({
@@ -48,31 +38,25 @@ function parseGPX(txt) {
       ele: Number(n.querySelector("ele")?.textContent) || 0,
       time: n.querySelector("time")?.textContent || null,
     }))
-    .filter(
-      (p) =>
-        Number.isFinite(p.lat) &&
-        Number.isFinite(p.lon) &&
-        Math.abs(p.lat) <= 90 &&
-        Math.abs(p.lon) <= 180
+    .filter((p) =>
+      Number.isFinite(p.lat) &&
+      Number.isFinite(p.lon) &&
+      Math.abs(p.lat) <= 90 &&
+      Math.abs(p.lon) <= 180
     );
 
-  if (pts.length < 2) {
-    throw Error("Koordinat GPS tidak mencukupi.");
-  }
+  if (pts.length < 2) throw Error("Koordinat GPS tidak mencukupi.");
 
   const hav = (a, b) => {
     const R = 6371000;
     const rad = Math.PI / 180;
-
     const dLat = (b.lat - a.lat) * rad;
     const dLon = (b.lon - a.lon) * rad;
-
     const x =
       Math.sin(dLat / 2) ** 2 +
       Math.cos(a.lat * rad) *
         Math.cos(b.lat * rad) *
         Math.sin(dLon / 2) ** 2;
-
     return 2 * R * Math.asin(Math.sqrt(x));
   };
 
@@ -82,23 +66,17 @@ function parseGPX(txt) {
   pts = pts.map((p, i) => {
     if (i > 0) {
       cumulative += hav(pts[i - 1], p);
-
       const elevationDiff = p.ele - pts[i - 1].ele;
       if (elevationDiff > 0) elevationGain += elevationDiff;
     }
-
-    return {
-      ...p,
-      d: cumulative,
-    };
+    return { ...p, d: cumulative };
   });
 
   const validTimes = pts
-    .map((p) => p.time ? new Date(p.time).getTime() : null)
+    .map((p) => (p.time ? new Date(p.time).getTime() : null))
     .filter(Number.isFinite);
 
   const hasTime = validTimes.length > 1;
-
   const seconds = hasTime
     ? Math.max(0, (validTimes[validTimes.length - 1] - validTimes[0]) / 1000)
     : 0;
@@ -110,7 +88,7 @@ function parseGPX(txt) {
     pace: cumulative > 0 ? seconds / (cumulative / 1000) : 0,
     elevationGain,
     hasTime,
-    name: doc.querySelector("name")?.textContent || "GPX Activity",
+    name: doc.querySelector("metadata > name, trk > name, rte > name, name")?.textContent || "GPX Activity",
   };
 }
 
@@ -125,27 +103,32 @@ function App() {
   const [subtitle, setSubtitle] = useState("YOUR RUN.\nYOUR FILM.");
   const [isExport, setIsExport] = useState(false);
   const [progress, setProgress] = useState(0);
-  const [exportFormat, setExportFormat] = useState("auto");
+  const [previewProgress, setPreviewProgress] = useState(0);
+  const [isPreviewPlaying, setIsPreviewPlaying] = useState(false);
+  const [mapReady, setMapReady] = useState(false);
 
   const mapRef = useRef(null);
   const mapObj = useRef(null);
   const routeLayerRef = useRef(null);
-
   const previewRef = useRef(null);
   const renderRef = useRef(null);
+  const previewFrameRef = useRef(null);
+  const previewStartRef = useRef(0);
+  const previewProgressRef = useRef(0);
   const activityRef = useRef(activity);
 
   useEffect(() => {
     activityRef.current = activity;
   }, [activity]);
 
-  // Initialize map
+  // Initialize Leaflet once.
   useEffect(() => {
     if (!mapRef.current || mapObj.current) return;
 
     const map = L.map(mapRef.current, {
       zoomControl: false,
-      attributionControl: false,
+      attributionControl: true,
+      preferCanvas: true,
     }).setView([-6.2, 106.8], 13);
 
     L.tileLayer(
@@ -158,73 +141,174 @@ function App() {
     ).addTo(map);
 
     mapObj.current = map;
-
     routeLayerRef.current = L.layerGroup().addTo(map);
+    setMapReady(true);
+
+    const resizeId = requestAnimationFrame(() => map.invalidateSize());
 
     return () => {
+      cancelAnimationFrame(resizeId);
       map.remove();
       mapObj.current = null;
       routeLayerRef.current = null;
+      setMapReady(false);
     };
   }, []);
 
-  // Update route map
+  // Draw imported GPX on the live map.
   useEffect(() => {
     const map = mapObj.current;
     const layer = routeLayerRef.current;
 
-    if (!map || !layer) return;
+    if (!mapReady || !map || !layer) return;
 
     layer.clearLayers();
 
-    if (!activity) return;
+    if (!activity || activity.points.length < 2) return;
 
-    const latlng = activity.points.map((p) => [p.lat, p.lon]);
+    const latlngs = activity.points
+      .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lon))
+      .map((p) => [p.lat, p.lon]);
 
-    const route = L.polyline(latlng, {
+    if (latlngs.length < 2) return;
+
+    const route = L.polyline(latlngs, {
       color: accent,
       weight: 5,
-      opacity: 0.95,
+      opacity: 1,
       lineCap: "round",
       lineJoin: "round",
     }).addTo(layer);
 
-    map.fitBounds(route.getBounds(), {
-      padding: [35, 35],
+    L.circleMarker(latlngs[0], {
+      radius: 6,
+      color: "#101710",
+      weight: 2,
+      fillColor: "#b9ff36",
+      fillOpacity: 1,
+    }).addTo(layer);
+
+    L.circleMarker(latlngs[latlngs.length - 1], {
+      radius: 6,
+      color: "#101710",
+      weight: 2,
+      fillColor: "#ffffff",
+      fillOpacity: 1,
+    }).addTo(layer);
+
+    const bounds = route.getBounds();
+
+    if (bounds.isValid()) {
+      map.fitBounds(bounds, { padding: [35, 35], maxZoom: 16 });
+    }
+
+    const resizeId = requestAnimationFrame(() => {
+      map.invalidateSize();
+      if (bounds.isValid()) {
+        map.fitBounds(bounds, { padding: [35, 35], maxZoom: 16 });
+      }
     });
 
-    setTimeout(() => map.invalidateSize(), 100);
-  }, [activity, accent]);
+    return () => cancelAnimationFrame(resizeId);
+  }, [activity, accent, mapReady]);
 
-  // Preview displays the completed composition without route dots.
+  // Keep preview canvas synchronized with settings and playback.
   useEffect(() => {
-    drawPreview();
-  }, [activity, duration, style, accent, title, subtitle]);
+    drawPreview(previewProgress);
+  }, [activity, duration, style, accent, title, subtitle, previewProgress]);
 
-  function drawPreview() {
+  useEffect(() => {
+    previewProgressRef.current = previewProgress;
+  }, [previewProgress]);
+
+  useEffect(() => {
+    return () => {
+      if (previewFrameRef.current) {
+        cancelAnimationFrame(previewFrameRef.current);
+      }
+    };
+  }, []);
+
+  function drawPreview(t) {
     const canvas = previewRef.current;
     if (!canvas) return;
 
-    const ctx = canvas.getContext("2d");
+    const ctx = canvas.getContext("2d", { alpha: true });
 
     paint(
       ctx,
       canvas.width,
       canvas.height,
       activityRef.current,
-      1,
+      t,
       style,
       accent,
       title,
       subtitle,
-      false
+      true
     );
+  }
+
+  function stopPreview(reset = false) {
+    if (previewFrameRef.current) {
+      cancelAnimationFrame(previewFrameRef.current);
+    }
+
+    previewFrameRef.current = null;
+    setIsPreviewPlaying(false);
+
+    if (reset) setPreviewProgress(0);
+  }
+
+  function playPreview() {
+    if (!activity || isPreviewPlaying) return;
+
+    if (previewProgressRef.current >= 1) {
+      setPreviewProgress(0);
+      previewProgressRef.current = 0;
+    }
+
+    setIsPreviewPlaying(true);
+
+    previewStartRef.current =
+      performance.now() - previewProgressRef.current * duration * 1000;
+
+    const tick = (now) => {
+      const next = Math.min(
+        1,
+        (now - previewStartRef.current) / (duration * 1000)
+      );
+
+      previewProgressRef.current = next;
+      setPreviewProgress(next);
+
+      if (next >= 1) {
+        previewFrameRef.current = null;
+        setIsPreviewPlaying(false);
+        return;
+      }
+
+      previewFrameRef.current = requestAnimationFrame(tick);
+    };
+
+    previewFrameRef.current = requestAnimationFrame(tick);
+  }
+
+  function pausePreview() {
+    if (previewFrameRef.current) {
+      cancelAnimationFrame(previewFrameRef.current);
+    }
+
+    previewFrameRef.current = null;
+    setIsPreviewPlaying(false);
   }
 
   const load = async (file) => {
     if (!file) return;
 
     try {
+      stopPreview(true);
+
       const data = parseGPX(await file.text());
 
       setActivity(data);
@@ -245,79 +329,64 @@ function App() {
     const canvas = renderRef.current;
 
     if (!canvas || !canvas.captureStream || !window.MediaRecorder) {
-      setError("Browser tidak mendukung fitur video recording.");
+      setError("Browser tidak mendukung fitur perekaman WebM.");
       return;
     }
 
-    const ctx = canvas.getContext("2d");
+    if (!MediaRecorder.isTypeSupported("video/webm;codecs=vp9")) {
+      setError(
+        "Browser ini tidak mendukung WebM VP9. Coba gunakan Chrome desktop versi terbaru."
+      );
+      return;
+    }
+
+    const ctx = canvas.getContext("2d", { alpha: true });
     const fps = 30;
-    const total = duration * fps;
+    const totalFrames = duration * fps;
     const stream = canvas.captureStream(fps);
-
-    let mime = "";
-
-    if (
-      exportFormat === "mp4" &&
-      MediaRecorder.isTypeSupported("video/mp4")
-    ) {
-      mime = "video/mp4";
-    } else if (exportFormat === "auto") {
-      mime = MediaRecorder.isTypeSupported("video/mp4")
-        ? "video/mp4"
-        : MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
-          ? "video/webm;codecs=vp9"
-          : "video/webm";
-    } else {
-      mime = "video/webm";
-    }
-
-    if (!MediaRecorder.isTypeSupported(mime)) {
-      mime = "video/webm";
-    }
 
     let recorder;
 
     try {
       recorder = new MediaRecorder(stream, {
-        mimeType: mime,
-        videoBitsPerSecond: 8000000,
+        mimeType: "video/webm;codecs=vp9",
+        videoBitsPerSecond: 12000000,
       });
     } catch (e) {
       stream.getTracks().forEach((track) => track.stop());
-      setError("Format video tidak didukung browser ini.");
+      setError("Gagal memulai encoder WebM VP9 pada browser ini.");
       return;
     }
 
     const chunks = [];
 
     recorder.ondataavailable = (e) => {
-      if (e.data && e.data.size > 0) {
-        chunks.push(e.data);
-      }
+      if (e.data && e.data.size > 0) chunks.push(e.data);
     };
 
     recorder.onerror = () => {
-      setIsExport(false);
-      setError("Terjadi kesalahan saat merekam video.");
       stream.getTracks().forEach((track) => track.stop());
+      setIsExport(false);
+      setError("Terjadi kesalahan saat merekam WebM.");
     };
 
     recorder.onstop = () => {
-      const blob = new Blob(chunks, {
-        type: recorder.mimeType,
-      });
-
-      const ext = blob.type.includes("mp4") ? "mp4" : "webm";
+      const blob = new Blob(chunks, { type: "video/webm" });
       const url = URL.createObjectURL(blob);
+
+      const safeName = (fileName || "RUN")
+        .replace(/\.gpx$/i, "")
+        .replace(/[^\w-]+/g, "-");
 
       const a = document.createElement("a");
       a.href = url;
-      a.download = `RUNFRAME-${fileName.replace(/\.gpx$/i, "") || "RUN"}-${duration}s.${ext}`;
+      a.download = `RUNFRAME-${safeName}-${duration}s-TRANSPARENT.webm`;
+
       document.body.appendChild(a);
       a.click();
       a.remove();
 
-      setTimeout(() => URL.revokeObjectURL(url), 3000);
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
 
       stream.getTracks().forEach((track) => track.stop());
 
@@ -328,15 +397,29 @@ function App() {
     setError("");
     setIsExport(true);
     setProgress(0);
+    pausePreview();
 
-    // First frame: transparent background and no route.
-    paint(ctx, canvas.width, canvas.height, activity, 0, style, accent, title, subtitle, true);
+    // Transparent first frame: no full-frame background.
+    paint(
+      ctx,
+      canvas.width,
+      canvas.height,
+      activity,
+      0,
+      style,
+      accent,
+      title,
+      subtitle,
+      true
+    );
 
     recorder.start(250);
 
     try {
-      for (let i = 0; i <= total; i++) {
-        const t = i / total;
+      const start = performance.now();
+
+      for (let frame = 0; frame <= totalFrames; frame++) {
+        const t = frame / totalFrames;
 
         paint(
           ctx,
@@ -353,9 +436,10 @@ function App() {
 
         setProgress(Math.round(t * 100));
 
-        await new Promise((resolve) =>
-          setTimeout(resolve, 1000 / fps)
-        );
+        const targetTime = start + ((frame + 1) * 1000) / fps;
+        const wait = Math.max(0, targetTime - performance.now());
+
+        await new Promise((resolve) => setTimeout(resolve, wait));
       }
 
       recorder.stop();
@@ -365,7 +449,7 @@ function App() {
       stream.getTracks().forEach((track) => track.stop());
 
       setIsExport(false);
-      setError("Export video gagal.");
+      setError("Export WebM gagal. Silakan coba kembali.");
     }
   }
 
@@ -374,15 +458,11 @@ function App() {
       <header className="topbar">
         <a className="brand" href="#">
           <span className="brandmark">R</span>
-          <span>
-            RUN<span className="lime">FRAME</span>
-          </span>
+          <span>RUN<span className="lime">FRAME</span></span>
         </a>
 
         <div className="top-right">
-          <span className="badge">
-            <i /> GPX VIDEO STUDIO
-          </span>
+          <span className="badge"><i /> GPX VIDEO STUDIO</span>
 
           <button
             className="ghost"
@@ -399,11 +479,7 @@ function App() {
             RUNFRAME STUDIO <span>•</span> VERSION 1.0
           </div>
 
-          <h1>
-            Your run.
-            <br />
-            <em>Your film.</em>
-          </h1>
+          <h1>Your run.<br /><em>Your film.</em></h1>
 
           <p>
             Turn your GPS activity into a cinematic running recap.
@@ -450,6 +526,7 @@ function App() {
 
                 <button
                   onClick={() => {
+                    stopPreview(true);
                     setActivity(null);
                     setFileName("");
                     setProgress(0);
@@ -478,7 +555,10 @@ function App() {
                   <button
                     key={n}
                     className={duration === n ? "selected" : ""}
-                    onClick={() => setDuration(n)}
+                    onClick={() => {
+                      setDuration(n);
+                      if (isPreviewPlaying) pausePreview();
+                    }}
                   >
                     {n}s
                   </button>
@@ -545,14 +625,14 @@ function App() {
 
             <div className="field">
               <label>Export format</label>
-              <select
-                value={exportFormat}
-                onChange={(e) => setExportFormat(e.target.value)}
-              >
-                <option value="auto">Auto (recommended)</option>
-                <option value="mp4">MP4 (if supported)</option>
-                <option value="webm">WebM</option>
+
+              <select value="webm" disabled>
+                <option value="webm">Transparent WebM · VP9</option>
               </select>
+
+              <small className="field-note">
+                Alpha transparency · hasil bergantung dukungan browser
+              </small>
             </div>
 
             <button
@@ -566,7 +646,7 @@ function App() {
                   Rendering {progress}%
                 </>
               ) : (
-                <>✦ &nbsp;Export video</>
+                <>✦ &nbsp;Export transparent WebM</>
               )}
             </button>
 
@@ -579,7 +659,7 @@ function App() {
             <p className="privacy">
               🔒 Your GPX stays in this browser.
               <br />
-              Video renders locally.
+              Video renders locally · WebM VP9
             </p>
           </section>
 
@@ -595,13 +675,41 @@ function App() {
 
             <div className="preview-wrap">
               <div className="video-frame">
-                <canvas
-                  ref={previewRef}
-                  width="360"
-                  height="640"
-                />
+                <canvas ref={previewRef} width="360" height="640" />
                 <div className="frame-label">PREVIEW</div>
               </div>
+            </div>
+
+            <div className="preview-controls">
+              <button
+                className="preview-play"
+                disabled={!activity || isPreviewPlaying}
+                onClick={playPreview}
+              >
+                ▶ Play
+              </button>
+
+              <button
+                disabled={!activity || !isPreviewPlaying}
+                onClick={pausePreview}
+              >
+                Ⅱ Pause
+              </button>
+
+              <button
+                disabled={!activity}
+                onClick={() => stopPreview(true)}
+              >
+                ↺ Reset
+              </button>
+
+              <div className="preview-track">
+                <span style={{ width: `${previewProgress * 100}%` }} />
+              </div>
+
+              <small>
+                {Math.round(previewProgress * duration)}s / {duration}s
+              </small>
             </div>
 
             <div className="stats-row">
@@ -628,7 +736,7 @@ function App() {
 
               <div className="map-foot">
                 {activity
-                  ? `${activity.points[0].lat.toFixed(4)}, ${activity.points[0].lon.toFixed(4)} · ${activity.points.length} points`
+                  ? `${activity.points[0].lat.toFixed(4)}, ${activity.points[0].lon.toFixed(4)} · ${activity.points.length} points · lime = start / white = finish`
                   : "Import GPX to view your route"}
               </div>
             </div>
@@ -651,23 +759,17 @@ function App() {
   );
 }
 
-// TRANSPARENT CANVAS + PROGRESSIVE ROUTE DRAWING
+// Transparent canvas: only text, route and outline accents are drawn.
 function paint(ctx, w, h, a, t, theme, accent, title, subtitle, showHead = true) {
   const light = theme === "light";
   const fg = light ? "#151914" : "#f4f7f1";
   const muted = light ? "#747a72" : "#a2ada3";
-  const bg = light ? "#f5f5f0" : "#080c0a";
 
-  // Clear canvas. Do not paint a background, gradient, or grid.
   ctx.clearRect(0, 0, w, h);
-
   ctx.save();
 
-  // Header
   ctx.textAlign = "left";
-  ctx.shadowColor = light
-    ? "rgba(255,255,255,0.8)"
-    : "rgba(0,0,0,0.7)";
+  ctx.shadowColor = light ? "rgba(255,255,255,0.8)" : "rgba(0,0,0,0.7)";
   ctx.shadowBlur = w * 0.012;
 
   ctx.fillStyle = accent;
@@ -682,13 +784,13 @@ function paint(ctx, w, h, a, t, theme, accent, title, subtitle, showHead = true)
   ctx.font = `500 ${w * 0.035}px Arial`;
 
   const subtitleLines = (subtitle || "YOUR RUN. YOUR FILM.").split("\n");
+
   subtitleLines.slice(0, 2).forEach((line, index) => {
     ctx.fillText(line.toUpperCase(), w * 0.075, h * (0.17 + index * 0.04));
   });
 
   ctx.restore();
 
-  // Route: only draw the portion reached by animation.
   if (a && a.points.length > 1 && t > 0) {
     const pts = a.points;
 
@@ -727,10 +829,7 @@ function paint(ctx, w, h, a, t, theme, accent, title, subtitle, showHead = true)
 
     let idx = 0;
 
-    while (
-      idx < pts.length - 1 &&
-      pts[idx + 1].d <= targetDistance
-    ) {
+    while (idx < pts.length - 1 && pts[idx + 1].d <= targetDistance) {
       idx++;
     }
 
@@ -738,6 +837,7 @@ function paint(ctx, w, h, a, t, theme, accent, title, subtitle, showHead = true)
     const next = pts[Math.min(idx + 1, pts.length - 1)];
 
     const segmentDistance = next.d - previous.d;
+
     const ratio = segmentDistance > 0
       ? Math.max(0, Math.min(1, (targetDistance - previous.d) / segmentDistance))
       : 0;
@@ -752,9 +852,6 @@ function paint(ctx, w, h, a, t, theme, accent, title, subtitle, showHead = true)
     ctx.save();
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
-
-    // No muted full-route line underneath.
-    // Only the animated segment is visible.
     ctx.beginPath();
 
     const firstXY = xy(pts[0]);
@@ -772,17 +869,13 @@ function paint(ctx, w, h, a, t, theme, accent, title, subtitle, showHead = true)
     ctx.shadowColor = accent;
     ctx.shadowBlur = w * 0.025;
     ctx.stroke();
-
     ctx.restore();
 
-    // Only one moving endpoint marker during export.
-    // Preview shows the completed line without any route dots.
     if (showHead && t > 0) {
       ctx.save();
 
       ctx.beginPath();
       ctx.arc(currentXY[0], currentXY[1], w * 0.018, 0, Math.PI * 2);
-
       ctx.fillStyle = accent;
       ctx.shadowColor = accent;
       ctx.shadowBlur = w * 0.025;
@@ -797,7 +890,6 @@ function paint(ctx, w, h, a, t, theme, accent, title, subtitle, showHead = true)
     }
   }
 
-  // Statistics overlay
   const distance = a ? (a.distance / 1000) * t : 0;
   const elapsed = a ? a.duration * t : 0;
   const pace = a?.pace ?? 0;
@@ -805,12 +897,13 @@ function paint(ctx, w, h, a, t, theme, accent, title, subtitle, showHead = true)
 
   ctx.save();
 
-  // A translucent statistics card, not a full-frame background.
-  ctx.fillStyle = light
-    ? "rgba(255,255,255,0.76)"
-    : "rgba(8,12,10,0.48)";
+  // Outline only: no opaque or translucent card fill.
+  ctx.strokeStyle = light
+    ? "rgba(21,25,20,0.48)"
+    : "rgba(244,247,241,0.42)";
 
-  round(ctx, w * 0.07, cardY, w * 0.86, h * 0.16, w * 0.025);
+  ctx.lineWidth = w * 0.002;
+  roundStroke(ctx, w * 0.07, cardY, w * 0.86, h * 0.16, w * 0.025);
 
   ctx.fillStyle = muted;
   ctx.font = `600 ${w * 0.027}px Arial`;
@@ -835,7 +928,6 @@ function paint(ctx, w, h, a, t, theme, accent, title, subtitle, showHead = true)
   ctx.font = `700 ${w * 0.04}px Arial`;
   ctx.fillText(a ? fmtPace(pace) + " /KM" : "—", w * 0.3, cardY + h * 0.145);
 
-  // Footer accent line and text
   ctx.fillStyle = accent;
   ctx.fillRect(w * 0.075, h * 0.94, w * 0.85, h * 0.004);
 
@@ -850,10 +942,10 @@ function paint(ctx, w, h, a, t, theme, accent, title, subtitle, showHead = true)
   ctx.restore();
 }
 
-function round(ctx, x, y, w, h, r) {
+function roundStroke(ctx, x, y, w, h, r) {
   ctx.beginPath();
   ctx.roundRect(x, y, w, h, r);
-  ctx.fill();
+  ctx.stroke();
 }
 
 createRoot(document.getElementById("root")).render(<App />);
