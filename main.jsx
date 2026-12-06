@@ -1,3 +1,4 @@
+
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import L from "leaflet";
@@ -9,6 +10,7 @@ const fmtTime = (s) => {
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
   const sec = Math.floor(s % 60);
+
   return h
     ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`
     : `${m}:${String(sec).padStart(2, "0")}`;
@@ -26,10 +28,16 @@ const fmtKm = (meters) => {
 
 function parseGPX(txt) {
   const doc = new DOMParser().parseFromString(txt, "application/xml");
-  if (doc.querySelector("parsererror")) throw Error("File GPX tidak valid.");
+
+  if (doc.querySelector("parsererror")) {
+    throw Error("File GPX tidak valid.");
+  }
 
   const nodes = [...doc.querySelectorAll("trkpt, rtept")];
-  if (nodes.length < 2) throw Error("GPX harus memiliki minimal 2 titik GPS.");
+
+  if (nodes.length < 2) {
+    throw Error("GPX harus memiliki minimal 2 titik GPS.");
+  }
 
   let pts = nodes
     .map((n) => ({
@@ -38,25 +46,30 @@ function parseGPX(txt) {
       ele: Number(n.querySelector("ele")?.textContent) || 0,
       time: n.querySelector("time")?.textContent || null,
     }))
-    .filter((p) =>
-      Number.isFinite(p.lat) &&
-      Number.isFinite(p.lon) &&
-      Math.abs(p.lat) <= 90 &&
-      Math.abs(p.lon) <= 180
+    .filter(
+      (p) =>
+        Number.isFinite(p.lat) &&
+        Number.isFinite(p.lon) &&
+        Math.abs(p.lat) <= 90 &&
+        Math.abs(p.lon) <= 180
     );
 
-  if (pts.length < 2) throw Error("Koordinat GPS tidak mencukupi.");
+  if (pts.length < 2) {
+    throw Error("Koordinat GPS tidak mencukupi.");
+  }
 
   const hav = (a, b) => {
     const R = 6371000;
     const rad = Math.PI / 180;
     const dLat = (b.lat - a.lat) * rad;
     const dLon = (b.lon - a.lon) * rad;
+
     const x =
       Math.sin(dLat / 2) ** 2 +
       Math.cos(a.lat * rad) *
         Math.cos(b.lat * rad) *
         Math.sin(dLon / 2) ** 2;
+
     return 2 * R * Math.asin(Math.sqrt(x));
   };
 
@@ -66,9 +79,14 @@ function parseGPX(txt) {
   pts = pts.map((p, i) => {
     if (i > 0) {
       cumulative += hav(pts[i - 1], p);
+
       const elevationDiff = p.ele - pts[i - 1].ele;
-      if (elevationDiff > 0) elevationGain += elevationDiff;
+
+      if (elevationDiff > 0) {
+        elevationGain += elevationDiff;
+      }
     }
+
     return { ...p, d: cumulative };
   });
 
@@ -77,8 +95,12 @@ function parseGPX(txt) {
     .filter(Number.isFinite);
 
   const hasTime = validTimes.length > 1;
+
   const seconds = hasTime
-    ? Math.max(0, (validTimes[validTimes.length - 1] - validTimes[0]) / 1000)
+    ? Math.max(
+        0,
+        (validTimes[validTimes.length - 1] - validTimes[0]) / 1000
+      )
     : 0;
 
   return {
@@ -88,7 +110,9 @@ function parseGPX(txt) {
     pace: cumulative > 0 ? seconds / (cumulative / 1000) : 0,
     elevationGain,
     hasTime,
-    name: doc.querySelector("metadata > name, trk > name, rte > name, name")?.textContent || "GPX Activity",
+    name:
+      doc.querySelector("metadata > name, trk > name, rte > name, name")
+        ?.textContent || "GPX Activity",
   };
 }
 
@@ -96,24 +120,32 @@ function App() {
   const [fileName, setFileName] = useState("");
   const [activity, setActivity] = useState(null);
   const [error, setError] = useState("");
+
   const [duration, setDuration] = useState(30);
   const [style, setStyle] = useState("night");
+
+  // Color settings
   const [backgroundColor, setBackgroundColor] = useState("#0000ff");
-const [routeColor, setRouteColor] = useState("#ffffff");
-const [textColor, setTextColor] = useState("#ffffff");
-const [exportResult, setExportResult] = useState(null);const [title, setTitle] = useState("MORNING RUN");
+  const [routeColor, setRouteColor] = useState("#ffffff");
+  const [textColor, setTextColor] = useState("#ffffff");
+
+  const [title, setTitle] = useState("MORNING RUN");
   const [subtitle, setSubtitle] = useState("YOUR RUN.\nYOUR FILM.");
+
   const [isExport, setIsExport] = useState(false);
   const [progress, setProgress] = useState(0);
   const [previewProgress, setPreviewProgress] = useState(0);
   const [isPreviewPlaying, setIsPreviewPlaying] = useState(false);
   const [mapReady, setMapReady] = useState(false);
+  const [exportResult, setExportResult] = useState(null);
 
   const mapRef = useRef(null);
   const mapObj = useRef(null);
   const routeLayerRef = useRef(null);
+
   const previewRef = useRef(null);
   const renderRef = useRef(null);
+
   const previewFrameRef = useRef(null);
   const previewStartRef = useRef(0);
   const previewProgressRef = useRef(0);
@@ -144,13 +176,17 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
 
     mapObj.current = map;
     routeLayerRef.current = L.layerGroup().addTo(map);
+
     setMapReady(true);
 
-    const resizeId = requestAnimationFrame(() => map.invalidateSize());
+    const resizeId = requestAnimationFrame(() => {
+      map.invalidateSize();
+    });
 
     return () => {
       cancelAnimationFrame(resizeId);
       map.remove();
+
       mapObj.current = null;
       routeLayerRef.current = null;
       setMapReady(false);
@@ -169,13 +205,15 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
     if (!activity || activity.points.length < 2) return;
 
     const latlngs = activity.points
-      .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lon))
+      .filter(
+        (p) => Number.isFinite(p.lat) && Number.isFinite(p.lon)
+      )
       .map((p) => [p.lat, p.lon]);
 
     if (latlngs.length < 2) return;
 
     const route = L.polyline(latlngs, {
-      color: accent,
+      color: routeColor,
       weight: 5,
       opacity: 1,
       lineCap: "round",
@@ -186,7 +224,7 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
       radius: 6,
       color: "#101710",
       weight: 2,
-      fillColor: "#b9ff36",
+      fillColor: routeColor,
       fillOpacity: 1,
     }).addTo(layer);
 
@@ -201,23 +239,40 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
     const bounds = route.getBounds();
 
     if (bounds.isValid()) {
-      map.fitBounds(bounds, { padding: [35, 35], maxZoom: 16 });
+      map.fitBounds(bounds, {
+        padding: [35, 35],
+        maxZoom: 16,
+      });
     }
 
     const resizeId = requestAnimationFrame(() => {
       map.invalidateSize();
+
       if (bounds.isValid()) {
-        map.fitBounds(bounds, { padding: [35, 35], maxZoom: 16 });
+        map.fitBounds(bounds, {
+          padding: [35, 35],
+          maxZoom: 16,
+        });
       }
     });
 
     return () => cancelAnimationFrame(resizeId);
-  }, [activity, accent, mapReady]);
+  }, [activity, routeColor, mapReady]);
 
-  // Keep preview canvas synchronized with settings and playback.
+  // Keep preview synchronized with settings.
   useEffect(() => {
     drawPreview(previewProgress);
-  }, [activity, duration, style, accent, title, subtitle, previewProgress]);
+  }, [
+    activity,
+    duration,
+    style,
+    backgroundColor,
+    routeColor,
+    textColor,
+    title,
+    subtitle,
+    previewProgress,
+  ]);
 
   useEffect(() => {
     previewProgressRef.current = previewProgress;
@@ -231,11 +286,21 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
     };
   }, []);
 
+  // Release old export URL when replaced or component unmounts.
+  useEffect(() => {
+    return () => {
+      if (exportResult?.url) {
+        URL.revokeObjectURL(exportResult.url);
+      }
+    };
+  }, [exportResult]);
+
   function drawPreview(t) {
     const canvas = previewRef.current;
     if (!canvas) return;
 
-    const ctx = canvas.getContext("2d", { alpha: true });
+    const ctx = canvas.getContext("2d", { alpha: false });
+    if (!ctx) return;
 
     paint(
       ctx,
@@ -244,7 +309,9 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
       activityRef.current,
       t,
       style,
-      accent,
+      backgroundColor,
+      routeColor,
+      textColor,
       title,
       subtitle,
       true
@@ -259,21 +326,25 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
     previewFrameRef.current = null;
     setIsPreviewPlaying(false);
 
-    if (reset) setPreviewProgress(0);
+    if (reset) {
+      previewProgressRef.current = 0;
+      setPreviewProgress(0);
+    }
   }
 
   function playPreview() {
     if (!activity || isPreviewPlaying) return;
 
     if (previewProgressRef.current >= 1) {
-      setPreviewProgress(0);
       previewProgressRef.current = 0;
+      setPreviewProgress(0);
     }
 
     setIsPreviewPlaying(true);
 
     previewStartRef.current =
-      performance.now() - previewProgressRef.current * duration * 1000;
+      performance.now() -
+      previewProgressRef.current * duration * 1000;
 
     const tick = (now) => {
       const next = Math.min(
@@ -318,6 +389,12 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
       setError("");
       setProgress(0);
       setTitle(data.name.toUpperCase().slice(0, 28));
+
+      if (exportResult?.url) {
+        URL.revokeObjectURL(exportResult.url);
+      }
+
+      setExportResult(null);
     } catch (e) {
       setError(e.message || "Gagal membaca file GPX.");
       setActivity(null);
@@ -326,133 +403,130 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
   };
 
   async function exportVideo() {
-  if (!activity || isExport) return;
+    if (!activity || isExport) return;
 
-  const canvas = renderRef.current;
+    const canvas = renderRef.current;
 
-  if (!canvas || !canvas.captureStream || !window.MediaRecorder) {
-    setError("Browser tidak mendukung perekaman video. Coba browser terbaru.");
-    return;
-  }
-
-  const supportedTypes = [
-    "video/mp4;codecs=avc1.42E01E",
-    "video/mp4",
-    "video/webm;codecs=vp9",
-    "video/webm;codecs=vp8",
-    "video/webm"
-  ];
-
-  const mimeType = supportedTypes.find(
-    (type) => MediaRecorder.isTypeSupported(type)
-  );
-
-  if (!mimeType) {
-    setError("Browser ini tidak menyediakan format video yang bisa direkam.");
-    return;
-  }
-
-  const ctx = canvas.getContext("2d", { alpha: false });
-
-  const fps = 30;
-  const totalFrames = duration * fps;
-  const stream = canvas.captureStream(fps);
-
-  let recorder;
-
-  try {
-    recorder = new MediaRecorder(stream, {
-      mimeType,
-      videoBitsPerSecond: 12000000
-    });
-  } catch (e) {
-    stream.getTracks().forEach((track) => track.stop());
-    setError("Encoder video gagal dimulai di browser ini.");
-    return;
-  }
-
-  const chunks = [];
-
-  recorder.ondataavailable = (e) => {
-    if (e.data && e.data.size > 0) {
-      chunks.push(e.data);
-    }
-  };
-
-  recorder.onerror = () => {
-    stream.getTracks().forEach((track) => track.stop());
-    setIsExport(false);
-    setError("Terjadi kesalahan saat merekam video. Silakan coba kembali.");
-  };
-
-  recorder.onstop = () => {
-    const actualType = recorder.mimeType || mimeType;
-
-    const blob = new Blob(chunks, {
-      type: actualType
-    });
-
-    if (!blob.size) {
-      setError("Video kosong. Coba export kembali.");
-      setIsExport(false);
-      stream.getTracks().forEach((track) => track.stop());
+    if (
+      !canvas ||
+      !canvas.captureStream ||
+      !window.MediaRecorder
+    ) {
+      setError(
+        "Browser tidak mendukung perekaman video. Coba browser terbaru."
+      );
       return;
     }
 
-    const url = URL.createObjectURL(blob);
+    // Prefer MP4 when supported, otherwise WebM.
+    const supportedTypes = [
+      "video/mp4;codecs=avc1.42E01E",
+      "video/mp4",
+      "video/webm;codecs=vp9",
+      "video/webm;codecs=vp8",
+      "video/webm",
+    ];
 
-    const safeName = (fileName || "RUN")
-      .replace(/\.gpx$/i, "")
-      .replace(/[^\w-]+/g, "-");
+    const mimeType = supportedTypes.find((type) =>
+      MediaRecorder.isTypeSupported(type)
+    );
 
-    const extension = actualType.includes("mp4")
-      ? "mp4"
-      : "webm";
+    if (!mimeType) {
+      setError(
+        "Browser ini tidak menyediakan format video yang bisa direkam."
+      );
+      return;
+    }
 
-    setExportResult({
-      url,
-      blob,
-      name: `RUNFRAME-${safeName}-${duration}s.${extension}`,
-      type: actualType
-    });
+    const ctx = canvas.getContext("2d", { alpha: false });
 
-    stream.getTracks().forEach((track) => track.stop());
+    if (!ctx) {
+      setError("Canvas video tidak dapat dibuat.");
+      return;
+    }
 
-    setIsExport(false);
-    setProgress(100);
-  };
+    const fps = 30;
+    const totalFrames = duration * fps;
+    const stream = canvas.captureStream(fps);
 
-  setError("");
-  setExportResult(null);
-  setIsExport(true);
-  setProgress(0);
+    let recorder;
 
-  pausePreview();
+    try {
+      recorder = new MediaRecorder(stream, {
+        mimeType,
+        videoBitsPerSecond: 12000000,
+      });
+    } catch (e) {
+      stream.getTracks().forEach((track) => track.stop());
+      setError("Encoder video gagal dimulai di browser ini.");
+      return;
+    }
 
-  // Paint the first frame
-  paint(
-    ctx,
-    canvas.width,
-    canvas.height,
-    activity,
-    0,
-    style,
-    backgroundColor,
-    routeColor,
-    textColor,
-    title,
-    subtitle,
-    true
-  );
+    const chunks = [];
 
-  recorder.start(250);
+    recorder.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) {
+        chunks.push(e.data);
+      }
+    };
 
-  try {
-    const start = performance.now();
+    recorder.onerror = () => {
+      stream.getTracks().forEach((track) => track.stop());
+      setIsExport(false);
+      setError(
+        "Terjadi kesalahan saat merekam video. Silakan coba kembali."
+      );
+    };
 
-    for (let frame = 0; frame <= totalFrames; frame++) {
-      const t = frame / totalFrames;
+    recorder.onstop = () => {
+      const actualType = recorder.mimeType || mimeType;
 
+      const blob = new Blob(chunks, {
+        type: actualType,
+      });
+
+      stream.getTracks().forEach((track) => track.stop());
+
+      if (!blob.size) {
+        setError("Video kosong. Coba export kembali.");
+        setIsExport(false);
+        return;
+      }
+
+      const url = URL.createObjectURL(blob);
+
+      const safeName = (fileName || "RUN")
+        .replace(/\.gpx$/i, "")
+        .replace(/[^\w-]+/g, "-");
+
+      const extension = actualType.includes("mp4")
+        ? "mp4"
+        : "webm";
+
+      setExportResult({
+        url,
+        blob,
+        name: `RUNFRAME-${safeName}-${duration}s.${extension}`,
+        type: actualType,
+      });
+
+      setIsExport(false);
+      setProgress(100);
+    };
+
+    setError("");
+
+    if (exportResult?.url) {
+      URL.revokeObjectURL(exportResult.url);
+    }
+
+    setExportResult(null);
+    setIsExport(true);
+    setProgress(0);
+
+    pausePreview();
+
+    const paintFrame = (t) => {
       paint(
         ctx,
         canvas.width,
@@ -467,49 +541,125 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
         subtitle,
         true
       );
+    };
 
-      setProgress(Math.round(t * 100));
+    paintFrame(0);
 
-      const targetTime =
-        start + ((frame + 1) * 1000) / fps;
+    recorder.start(250);
 
-      const wait = Math.max(
-        0,
-        targetTime - performance.now()
-      );
+    try {
+      const start = performance.now();
 
-      await new Promise((resolve) =>
-        setTimeout(resolve, wait)
-      );
+      for (let frame = 0; frame <= totalFrames; frame++) {
+        const t = frame / totalFrames;
+
+        paintFrame(t);
+        setProgress(Math.round(t * 100));
+
+        const targetTime =
+          start + ((frame + 1) * 1000) / fps;
+
+        const wait = Math.max(
+          0,
+          targetTime - performance.now()
+        );
+
+        await new Promise((resolve) =>
+          setTimeout(resolve, wait)
+        );
+      }
+
+      if (recorder.state !== "inactive") {
+        recorder.stop();
+      }
+    } catch (e) {
+      if (recorder.state !== "inactive") {
+        recorder.stop();
+      }
+
+      stream.getTracks().forEach((track) => track.stop());
+
+      setIsExport(false);
+      setError("Export video gagal. Silakan coba kembali.");
     }
-
-    recorder.stop();
-  } catch (e) {
-    if (recorder.state !== "inactive") {
-      recorder.stop();
-    }
-
-    stream.getTracks().forEach((track) => track.stop());
-
-    setIsExport(false);
-    setError("Export video gagal. Silakan coba kembali.");
   }
-}
+
+  async function saveExport() {
+    if (!exportResult) return;
+
+    try {
+      const file = new File(
+        [exportResult.blob],
+        exportResult.name,
+        { type: exportResult.type }
+      );
+
+      // Native share/save menu on supported mobile devices.
+      if (
+        navigator.share &&
+        navigator.canShare &&
+        navigator.canShare({ files: [file] })
+      ) {
+        await navigator.share({
+          files: [file],
+          title: "Runframe video",
+        });
+
+        return;
+      }
+    } catch (e) {
+      if (e?.name === "AbortError") return;
+    }
+
+    // Browser download fallback.
+    const a = document.createElement("a");
+
+    a.href = exportResult.url;
+    a.download = exportResult.name;
+    a.rel = "noopener";
+
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  const backgroundPresets = [
+    "#0000ff",
+    "#ff00ff",
+    "#ff0000",
+    "#00ffff",
+    "#ffff00",
+  ];
+
+  const colorPresets = [
+    "#ffffff",
+    "#00ffff",
+    "#ffff00",
+    "#ff4d4d",
+    "#ff00ff",
+    "#b9ff36",
+  ];
 
   return (
     <div className="app">
       <header className="topbar">
         <a className="brand" href="#">
           <span className="brandmark">R</span>
-          <span>RUN<span className="lime">FRAME</span></span>
+          <span>
+            RUN<span className="lime">FRAME</span>
+          </span>
         </a>
 
         <div className="top-right">
-          <span className="badge"><i /> GPX VIDEO STUDIO</span>
+          <span className="badge">
+            <i /> GPX VIDEO STUDIO
+          </span>
 
           <button
             className="ghost"
-            onClick={() => document.getElementById("file").click()}
+            onClick={() =>
+              document.getElementById("file").click()
+            }
           >
             ＋ Import GPX
           </button>
@@ -522,7 +672,11 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
             RUNFRAME STUDIO <span>•</span> VERSION 1.0
           </div>
 
-          <h1>Your run.<br /><em>Your film.</em></h1>
+          <h1>
+            Your run.
+            <br />
+            <em>Your film.</em>
+          </h1>
 
           <p>
             Turn your GPS activity into a cinematic running recap.
@@ -574,6 +728,12 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
                     setFileName("");
                     setProgress(0);
                     setError("");
+
+                    if (exportResult?.url) {
+                      URL.revokeObjectURL(exportResult.url);
+                    }
+
+                    setExportResult(null);
                   }}
                 >
                   ×
@@ -600,7 +760,10 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
                     className={duration === n ? "selected" : ""}
                     onClick={() => {
                       setDuration(n);
-                      if (isPreviewPlaying) pausePreview();
+
+                      if (isPreviewPlaying) {
+                        pausePreview();
+                      }
                     }}
                   >
                     {n}s
@@ -633,122 +796,126 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
               </div>
             </div>
 
-     <div className="field color-setting">
-  <label>Chroma background</label>
+            {/* CHROMA BACKGROUND */}
+            <div className="field color-setting">
+              <label>Chroma background</label>
 
-  <div className="color-row">
-    <div className="colors">
-      {[
-        "#0000ff",
-        "#ff00ff",
-        "#ff0000",
-        "#00ffff",
-        "#ffff00"
-      ].map((c) => (
-        <button
-          key={c}
-          aria-label={`Background ${c}`}
-          className={backgroundColor === c ? "chosen" : ""}
-          style={{ background: c }}
-          onClick={() => setBackgroundColor(c)}
-        />
-      ))}
-    </div>
+              <div className="color-row">
+                <div className="colors">
+                  {backgroundPresets.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      aria-label={`Background ${c}`}
+                      className={
+                        backgroundColor === c ? "chosen" : ""
+                      }
+                      style={{ background: c }}
+                      onClick={() => setBackgroundColor(c)}
+                    />
+                  ))}
+                </div>
 
-    <input
-      className="color-picker"
-      type="color"
-      value={backgroundColor}
-      aria-label="Custom chroma background"
-      onChange={(e) => setBackgroundColor(e.target.value)}
-    />
-  </div>
+                <input
+                  className="color-picker"
+                  type="color"
+                  value={backgroundColor}
+                  aria-label="Custom chroma background"
+                  onChange={(e) =>
+                    setBackgroundColor(e.target.value)
+                  }
+                />
+              </div>
 
-  <small className="field-note">
-    Default blue · solid chroma color
-  </small>
-</div>
+              <small className="field-note">
+                Solid chroma color · default blue
+              </small>
+            </div>
 
-<div className="field color-setting">
-  <label>Route color</label>
+            {/* ROUTE COLOR */}
+            <div className="field color-setting">
+              <label>Route color</label>
 
-  <div className="color-row">
-    <div className="colors">
-      {[
-        "#ffffff",
-        "#00ffff",
-        "#ffff00",
-        "#ff4d4d",
-        "#ff00ff",
-        "#b9ff36"
-      ].map((c) => (
-        <button
-          key={c}
-          aria-label={`Route ${c}`}
-          className={routeColor === c ? "chosen" : ""}
-          style={{ background: c }}
-          onClick={() => setRouteColor(c)}
-        />
-      ))}
-    </div>
+              <div className="color-row">
+                <div className="colors">
+                  {colorPresets.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      aria-label={`Route ${c}`}
+                      className={
+                        routeColor === c ? "chosen" : ""
+                      }
+                      style={{ background: c }}
+                      onClick={() => setRouteColor(c)}
+                    />
+                  ))}
+                </div>
 
-    <input
-      className="color-picker"
-      type="color"
-      value={routeColor}
-      aria-label="Custom route color"
-      onChange={(e) => setRouteColor(e.target.value)}
-    />
-  </div>
-</div>
+                <input
+                  className="color-picker"
+                  type="color"
+                  value={routeColor}
+                  aria-label="Custom route color"
+                  onChange={(e) =>
+                    setRouteColor(e.target.value)
+                  }
+                />
+              </div>
+            </div>
 
-<div className="field color-setting">
-  <label>Text & statistics color</label>
+            {/* TEXT COLOR */}
+            <div className="field color-setting">
+              <label>Text & statistics color</label>
 
-  <div className="color-row">
-    <div className="colors">
-      {[
-        "#ffffff",
-        "#00ffff",
-        "#ffff00",
-        "#ff4d4d",
-        "#ff00ff",
-        "#b9ff36"
-      ].map((c) => (
-        <button
-          key={c}
-          aria-label={`Text ${c}`}
-          className={textColor === c ? "chosen" : ""}
-          style={{ background: c }}
-          onClick={() => setTextColor(c)}
-        />
-      ))}
-    </div>
+              <div className="color-row">
+                <div className="colors">
+                  {colorPresets.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      aria-label={`Text ${c}`}
+                      className={
+                        textColor === c ? "chosen" : ""
+                      }
+                      style={{ background: c }}
+                      onClick={() => setTextColor(c)}
+                    />
+                  ))}
+                </div>
 
-    <input
-      className="color-picker"
-      type="color"
-      value={textColor}
-      aria-label="Custom text color"
-      onChange={(e) => setTextColor(e.target.value)}
-    />
-  </div>
-</div>
+                <input
+                  className="color-picker"
+                  type="color"
+                  value={textColor}
+                  aria-label="Custom text color"
+                  onChange={(e) =>
+                    setTextColor(e.target.value)
+                  }
+                />
+              </div>
+            </div>
 
             <div className="field">
               <label>Video title</label>
+
               <input
                 value={title}
-                onChange={(e) => setTitle(e.target.value.slice(0, 30))}
+                onChange={(e) =>
+                  setTitle(e.target.value.slice(0, 30))
+                }
                 maxLength={30}
               />
             </div>
 
             <div className="field">
               <label>Tagline</label>
+
               <input
                 value={subtitle}
-                onChange={(e) => setSubtitle(e.target.value.slice(0, 40))}
+                onChange={(e) =>
+                  setSubtitle(e.target.value.slice(0, 40))
+                }
                 maxLength={40}
               />
             </div>
@@ -756,12 +923,12 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
             <div className="field">
               <label>Export format</label>
 
-              <select value="webm" disabled>
-                <option value="webm">Transparent WebM · VP9</option>
-              </select>
+              <div className="format-note">
+                MP4 if supported · WebM fallback
+              </div>
 
               <small className="field-note">
-                Alpha transparency · hasil bergantung dukungan browser
+                Solid chroma video · no transparency · no glow
               </small>
             </div>
 
@@ -776,7 +943,7 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
                   Rendering {progress}%
                 </>
               ) : (
-                <>✦ &nbsp;Export transparent WebM</>
+                <>✦ &nbsp;Export Chroma Video</>
               )}
             </button>
 
@@ -786,10 +953,24 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
               </div>
             )}
 
+            {exportResult && !isExport && (
+              <div className="export-ready">
+                <b>✓ Video siap disimpan</b>
+                <small>{exportResult.name}</small>
+
+                <button
+                  className="save-video"
+                  onClick={saveExport}
+                >
+                  ↓ &nbsp;Save / Share Video
+                </button>
+              </div>
+            )}
+
             <p className="privacy">
               🔒 Your GPX stays in this browser.
               <br />
-              Video renders locally · WebM VP9
+              Video renders locally · Chroma Key
             </p>
           </section>
 
@@ -804,8 +985,15 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
             </div>
 
             <div className="preview-wrap">
-              <div className="video-frame">
-                <canvas ref={previewRef} width="360" height="640" />
+              <div
+                className="video-frame"
+                style={{ background: backgroundColor }}
+              >
+                <canvas
+                  ref={previewRef}
+                  width="360"
+                  height="640"
+                />
                 <div className="frame-label">PREVIEW</div>
               </div>
             </div>
@@ -834,7 +1022,11 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
               </button>
 
               <div className="preview-track">
-                <span style={{ width: `${previewProgress * 100}%` }} />
+                <span
+                  style={{
+                    width: `${previewProgress * 100}%`,
+                  }}
+                />
               </div>
 
               <small>
@@ -844,10 +1036,24 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
 
             <div className="stats-row">
               {[
-                ["DISTANCE", activity ? fmtKm(activity.distance) + " km" : "—"],
-                ["DURATION", activity ? fmtTime(activity.duration) : "—"],
-                ["AVG PACE", activity ? fmtPace(activity.pace) + "/km" : "—"],
-                ["ELEVATION", activity ? Math.round(activity.elevationGain) + " m" : "—"],
+                [
+                  "DISTANCE",
+                  activity ? fmtKm(activity.distance) + " km" : "—",
+                ],
+                [
+                  "DURATION",
+                  activity ? fmtTime(activity.duration) : "—",
+                ],
+                [
+                  "AVG PACE",
+                  activity ? fmtPace(activity.pace) + "/km" : "—",
+                ],
+                [
+                  "ELEVATION",
+                  activity
+                    ? Math.round(activity.elevationGain) + " m"
+                    : "—",
+                ],
               ].map(([label, val]) => (
                 <div className="stat" key={label}>
                   <small>{label}</small>
@@ -866,7 +1072,7 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
 
               <div className="map-foot">
                 {activity
-                  ? `${activity.points[0].lat.toFixed(4)}, ${activity.points[0].lon.toFixed(4)} · ${activity.points.length} points · lime = start / white = finish`
+                  ? `${activity.points[0].lat.toFixed(4)}, ${activity.points[0].lon.toFixed(4)} · ${activity.points.length} points · route color = ${routeColor}`
                   : "Import GPX to view your route"}
               </div>
             </div>
@@ -889,9 +1095,8 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
   );
 }
 
-// Transparent canvas: only text, route and outline accents are drawn.
-
- function paint(
+// Draw chroma background, route, text and statistics.
+function paint(
   ctx,
   w,
   h,
@@ -905,21 +1110,18 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
   subtitle,
   showHead = true
 ) {
-  const fg = textColor;
-  const muted = textColor;
-
-  // Solid chroma background
+  // Solid chroma background.
   ctx.clearRect(0, 0, w, h);
-  ctx.save();
-
   ctx.fillStyle = backgroundColor;
   ctx.fillRect(0, 0, w, h);
+
+  ctx.save();
 
   ctx.textAlign = "left";
   ctx.shadowColor = "transparent";
   ctx.shadowBlur = 0;
 
-  // Header
+  // Header.
   ctx.fillStyle = textColor;
   ctx.font = `700 ${w * 0.033}px Arial`;
   ctx.fillText(
@@ -928,7 +1130,7 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
     h * 0.08
   );
 
-  ctx.fillStyle = fg;
+  ctx.fillStyle = textColor;
   ctx.font = `${theme === "light" ? 700 : 800} ${w * 0.085}px Arial`;
   ctx.fillText(
     (title || "YOUR RUN").toUpperCase(),
@@ -936,7 +1138,7 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
     h * 0.14
   );
 
-  ctx.fillStyle = muted;
+  ctx.fillStyle = textColor;
   ctx.font = `500 ${w * 0.035}px Arial`;
 
   const subtitleLines = (
@@ -953,7 +1155,7 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
 
   ctx.restore();
 
-  // Animated route
+  // Animated route.
   if (a && a.points.length > 1 && t > 0) {
     const pts = a.points;
 
@@ -993,7 +1195,7 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
 
     const xy = (p) => [
       w / 2 + (p.lon - cx) * cos * scale,
-      h * 0.455 - (p.lat - cy) * scale
+      h * 0.455 - (p.lat - cy) * scale,
     ];
 
     const targetDistance =
@@ -1013,34 +1215,33 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
 
     const segmentDistance = next.d - previous.d;
 
-    const ratio = segmentDistance > 0
-      ? Math.max(
-          0,
-          Math.min(
-            1,
-            (targetDistance - previous.d) / segmentDistance
+    const ratio =
+      segmentDistance > 0
+        ? Math.max(
+            0,
+            Math.min(
+              1,
+              (targetDistance - previous.d) / segmentDistance
+            )
           )
-        )
-      : 0;
+        : 0;
 
     const currentPoint = {
       lat:
         previous.lat +
         (next.lat - previous.lat) * ratio,
-
       lon:
         previous.lon +
-        (next.lon - previous.lon) * ratio
+        (next.lon - previous.lon) * ratio,
     };
 
     const currentXY = xy(currentPoint);
 
-    // Route stroke — no glow
+    // Route stroke, without glow or shadow.
     ctx.save();
 
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
-
     ctx.beginPath();
 
     const firstXY = xy(pts[0]);
@@ -1056,18 +1257,15 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
 
     ctx.strokeStyle = routeColor;
     ctx.lineWidth = w * 0.013;
-
     ctx.shadowColor = "transparent";
     ctx.shadowBlur = 0;
-
     ctx.stroke();
 
     ctx.restore();
 
-    // Moving route head
+    // Moving route head.
     if (showHead && t > 0) {
       ctx.save();
-
       ctx.beginPath();
 
       ctx.arc(
@@ -1081,14 +1279,13 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
       ctx.fillStyle = routeColor;
       ctx.shadowColor = "transparent";
       ctx.shadowBlur = 0;
-
       ctx.fill();
 
       ctx.restore();
     }
   }
 
-  // Running statistics
+  // Running statistics.
   const distance = a
     ? (a.distance / 1000) * t
     : 0;
@@ -1098,12 +1295,11 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
     : 0;
 
   const pace = a?.pace ?? 0;
-
   const cardY = h * 0.745;
 
   ctx.save();
 
-  // Outline only — no panel background
+  // Outline only. No panel fill.
   ctx.strokeStyle = routeColor;
   ctx.lineWidth = w * 0.002;
 
@@ -1116,8 +1312,8 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
     w * 0.025
   );
 
-  // Labels
-  ctx.fillStyle = muted;
+  // Labels.
+  ctx.fillStyle = textColor;
   ctx.font = `600 ${w * 0.027}px Arial`;
   ctx.textAlign = "left";
 
@@ -1133,8 +1329,8 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
     cardY + h * 0.045
   );
 
-  // Distance
-  ctx.fillStyle = fg;
+  // Distance.
+  ctx.fillStyle = textColor;
   ctx.font = `800 ${w * 0.095}px Arial`;
 
   ctx.fillText(
@@ -1143,7 +1339,7 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
     cardY + h * 0.095
   );
 
-  // Time
+  // Time.
   ctx.font = `800 ${w * 0.075}px Arial`;
 
   ctx.fillText(
@@ -1152,8 +1348,8 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
     cardY + h * 0.095
   );
 
-  // Units
-  ctx.fillStyle = muted;
+  // Units.
+  ctx.fillStyle = textColor;
   ctx.font = `600 ${w * 0.027}px Arial`;
 
   ctx.fillText(
@@ -1168,8 +1364,8 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
     cardY + h * 0.145
   );
 
-  // Pace
-  ctx.fillStyle = fg;
+  // Pace.
+  ctx.fillStyle = textColor;
   ctx.font = `700 ${w * 0.04}px Arial`;
 
   ctx.fillText(
@@ -1178,7 +1374,7 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
     cardY + h * 0.145
   );
 
-  // Footer line
+  // Footer line.
   ctx.fillStyle = routeColor;
 
   ctx.fillRect(
@@ -1188,10 +1384,9 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
     h * 0.004
   );
 
-  // Footer text
-  ctx.fillStyle = muted;
+  // Footer text.
+  ctx.fillStyle = textColor;
   ctx.font = `600 ${w * 0.026}px Arial`;
-
   ctx.textAlign = "left";
 
   ctx.fillText(
@@ -1207,58 +1402,6 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
     w * 0.925,
     h * 0.97
   );
-
-  ctx.restore();
-}
-
-  const distance = a ? (a.distance / 1000) * t : 0;
-  const elapsed = a ? a.duration * t : 0;
-  const pace = a?.pace ?? 0;
-  const cardY = h * 0.745;
-
-  ctx.save();
-
-  // Outline only: no opaque or translucent card fill.
-  ctx.strokeStyle = light
-    ? "rgba(21,25,20,0.48)"
-    : "rgba(244,247,241,0.42)";
-
-  ctx.lineWidth = w * 0.002;
-  roundStroke(ctx, w * 0.07, cardY, w * 0.86, h * 0.16, w * 0.025);
-
-  ctx.fillStyle = muted;
-  ctx.font = `600 ${w * 0.027}px Arial`;
-  ctx.textAlign = "left";
-
-  ctx.fillText("DISTANCE", w * 0.105, cardY + h * 0.045);
-  ctx.fillText("TIME", w * 0.55, cardY + h * 0.045);
-
-  ctx.fillStyle = fg;
-  ctx.font = `800 ${w * 0.095}px Arial`;
-  ctx.fillText(distance.toFixed(2), w * 0.105, cardY + h * 0.095);
-
-  ctx.font = `800 ${w * 0.075}px Arial`;
-  ctx.fillText(fmtTime(elapsed), w * 0.55, cardY + h * 0.095);
-
-  ctx.fillStyle = muted;
-  ctx.font = `600 ${w * 0.027}px Arial`;
-  ctx.fillText("KM", w * 0.105, cardY + h * 0.12);
-  ctx.fillText("AVG PACE", w * 0.105, cardY + h * 0.145);
-
-  ctx.fillStyle = fg;
-  ctx.font = `700 ${w * 0.04}px Arial`;
-  ctx.fillText(a ? fmtPace(pace) + " /KM" : "—", w * 0.3, cardY + h * 0.145);
-
-  ctx.fillStyle = accent;
-  ctx.fillRect(w * 0.075, h * 0.94, w * 0.85, h * 0.004);
-
-  ctx.fillStyle = muted;
-  ctx.font = `600 ${w * 0.026}px Arial`;
-  ctx.textAlign = "left";
-  ctx.fillText("YOUR RUN. YOUR ROUTE. YOUR STORY.", w * 0.075, h * 0.97);
-
-  ctx.textAlign = "right";
-  ctx.fillText("RUNFRAME", w * 0.925, h * 0.97);
 
   ctx.restore();
 }
