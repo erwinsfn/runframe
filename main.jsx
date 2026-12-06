@@ -326,134 +326,175 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
   };
 
   async function exportVideo() {
-    if (!activity || isExport) return;
+  if (!activity || isExport) return;
 
-    const canvas = renderRef.current;
+  const canvas = renderRef.current;
 
-    if (!canvas || !canvas.captureStream || !window.MediaRecorder) {
-      setError("Browser tidak mendukung fitur perekaman WebM.");
-      return;
-    }
-
-    if (!MediaRecorder.isTypeSupported("video/webm;codecs=vp9")) {
-      setError(
-        "Browser ini tidak mendukung WebM VP9. Coba gunakan Chrome desktop versi terbaru."
-      );
-      return;
-    }
-
-    const ctx = canvas.getContext("2d", { alpha: true });
-    const fps = 30;
-    const totalFrames = duration * fps;
-    const stream = canvas.captureStream(fps);
-
-    let recorder;
-
-    try {
-      recorder = new MediaRecorder(stream, {
-        mimeType: "video/webm;codecs=vp9",
-        videoBitsPerSecond: 12000000,
-      });
-    } catch (e) {
-      stream.getTracks().forEach((track) => track.stop());
-      setError("Gagal memulai encoder WebM VP9 pada browser ini.");
-      return;
-    }
-
-    const chunks = [];
-
-    recorder.ondataavailable = (e) => {
-      if (e.data && e.data.size > 0) chunks.push(e.data);
-    };
-
-    recorder.onerror = () => {
-      stream.getTracks().forEach((track) => track.stop());
-      setIsExport(false);
-      setError("Terjadi kesalahan saat merekam WebM.");
-    };
-
-    recorder.onstop = () => {
-      const blob = new Blob(chunks, { type: "video/webm" });
-      const url = URL.createObjectURL(blob);
-
-      const safeName = (fileName || "RUN")
-        .replace(/\.gpx$/i, "")
-        .replace(/[^\w-]+/g, "-");
-
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `RUNFRAME-${safeName}-${duration}s-TRANSPARENT.webm`;
-
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
-
-      stream.getTracks().forEach((track) => track.stop());
-
-      setIsExport(false);
-      setProgress(100);
-    };
-
-    setError("");
-    setIsExport(true);
-    setProgress(0);
-    pausePreview();
-
-    // Transparent first frame: no full-frame background.
-    paint(
-      ctx,
-      canvas.width,
-      canvas.height,
-      activity,
-      0,
-      style,
-      accent,
-      title,
-      subtitle,
-      true
-    );
-
-    recorder.start(250);
-
-    try {
-      const start = performance.now();
-
-      for (let frame = 0; frame <= totalFrames; frame++) {
-        const t = frame / totalFrames;
-
-        paint(
-          ctx,
-          canvas.width,
-          canvas.height,
-          activity,
-          t,
-          style,
-          accent,
-          title,
-          subtitle,
-          true
-        );
-
-        setProgress(Math.round(t * 100));
-
-        const targetTime = start + ((frame + 1) * 1000) / fps;
-        const wait = Math.max(0, targetTime - performance.now());
-
-        await new Promise((resolve) => setTimeout(resolve, wait));
-      }
-
-      recorder.stop();
-    } catch (e) {
-      if (recorder.state !== "inactive") recorder.stop();
-
-      stream.getTracks().forEach((track) => track.stop());
-
-      setIsExport(false);
-      setError("Export WebM gagal. Silakan coba kembali.");
-    }
+  if (!canvas || !canvas.captureStream || !window.MediaRecorder) {
+    setError("Browser tidak mendukung perekaman video. Coba browser terbaru.");
+    return;
   }
+
+  const supportedTypes = [
+    "video/mp4;codecs=avc1.42E01E",
+    "video/mp4",
+    "video/webm;codecs=vp9",
+    "video/webm;codecs=vp8",
+    "video/webm"
+  ];
+
+  const mimeType = supportedTypes.find(
+    (type) => MediaRecorder.isTypeSupported(type)
+  );
+
+  if (!mimeType) {
+    setError("Browser ini tidak menyediakan format video yang bisa direkam.");
+    return;
+  }
+
+  const ctx = canvas.getContext("2d", { alpha: false });
+
+  const fps = 30;
+  const totalFrames = duration * fps;
+  const stream = canvas.captureStream(fps);
+
+  let recorder;
+
+  try {
+    recorder = new MediaRecorder(stream, {
+      mimeType,
+      videoBitsPerSecond: 12000000
+    });
+  } catch (e) {
+    stream.getTracks().forEach((track) => track.stop());
+    setError("Encoder video gagal dimulai di browser ini.");
+    return;
+  }
+
+  const chunks = [];
+
+  recorder.ondataavailable = (e) => {
+    if (e.data && e.data.size > 0) {
+      chunks.push(e.data);
+    }
+  };
+
+  recorder.onerror = () => {
+    stream.getTracks().forEach((track) => track.stop());
+    setIsExport(false);
+    setError("Terjadi kesalahan saat merekam video. Silakan coba kembali.");
+  };
+
+  recorder.onstop = () => {
+    const actualType = recorder.mimeType || mimeType;
+
+    const blob = new Blob(chunks, {
+      type: actualType
+    });
+
+    if (!blob.size) {
+      setError("Video kosong. Coba export kembali.");
+      setIsExport(false);
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+
+    const url = URL.createObjectURL(blob);
+
+    const safeName = (fileName || "RUN")
+      .replace(/\.gpx$/i, "")
+      .replace(/[^\w-]+/g, "-");
+
+    const extension = actualType.includes("mp4")
+      ? "mp4"
+      : "webm";
+
+    setExportResult({
+      url,
+      blob,
+      name: `RUNFRAME-${safeName}-${duration}s.${extension}`,
+      type: actualType
+    });
+
+    stream.getTracks().forEach((track) => track.stop());
+
+    setIsExport(false);
+    setProgress(100);
+  };
+
+  setError("");
+  setExportResult(null);
+  setIsExport(true);
+  setProgress(0);
+
+  pausePreview();
+
+  // Paint the first frame
+  paint(
+    ctx,
+    canvas.width,
+    canvas.height,
+    activity,
+    0,
+    style,
+    backgroundColor,
+    routeColor,
+    textColor,
+    title,
+    subtitle,
+    true
+  );
+
+  recorder.start(250);
+
+  try {
+    const start = performance.now();
+
+    for (let frame = 0; frame <= totalFrames; frame++) {
+      const t = frame / totalFrames;
+
+      paint(
+        ctx,
+        canvas.width,
+        canvas.height,
+        activity,
+        t,
+        style,
+        backgroundColor,
+        routeColor,
+        textColor,
+        title,
+        subtitle,
+        true
+      );
+
+      setProgress(Math.round(t * 100));
+
+      const targetTime =
+        start + ((frame + 1) * 1000) / fps;
+
+      const wait = Math.max(
+        0,
+        targetTime - performance.now()
+      );
+
+      await new Promise((resolve) =>
+        setTimeout(resolve, wait)
+      );
+    }
+
+    recorder.stop();
+  } catch (e) {
+    if (recorder.state !== "inactive") {
+      recorder.stop();
+    }
+
+    stream.getTracks().forEach((track) => track.stop());
+
+    setIsExport(false);
+    setError("Export video gagal. Silakan coba kembali.");
+  }
+}
 
   return (
     <div className="app">
@@ -849,37 +890,70 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
 }
 
 // Transparent canvas: only text, route and outline accents are drawn.
-function paint(ctx, w, h, a, t, theme, accent, title, subtitle, showHead = true) {
-  const light = theme === "light";
-  const fg = light ? "#151914" : "#f4f7f1";
-  const muted = light ? "#747a72" : "#a2ada3";
 
+ function paint(
+  ctx,
+  w,
+  h,
+  a,
+  t,
+  theme,
+  backgroundColor,
+  routeColor,
+  textColor,
+  title,
+  subtitle,
+  showHead = true
+) {
+  const fg = textColor;
+  const muted = textColor;
+
+  // Solid chroma background
   ctx.clearRect(0, 0, w, h);
   ctx.save();
 
-  ctx.textAlign = "left";
-  ctx.shadowColor = light ? "rgba(255,255,255,0.8)" : "rgba(0,0,0,0.7)";
-  ctx.shadowBlur = w * 0.012;
+  ctx.fillStyle = backgroundColor;
+  ctx.fillRect(0, 0, w, h);
 
-  ctx.fillStyle = accent;
+  ctx.textAlign = "left";
+  ctx.shadowColor = "transparent";
+  ctx.shadowBlur = 0;
+
+  // Header
+  ctx.fillStyle = textColor;
   ctx.font = `700 ${w * 0.033}px Arial`;
-  ctx.fillText("RUNFRAME / GPS RUN FILM", w * 0.075, h * 0.08);
+  ctx.fillText(
+    "RUNFRAME / GPS RUN FILM",
+    w * 0.075,
+    h * 0.08
+  );
 
   ctx.fillStyle = fg;
-  ctx.font = `800 ${w * 0.085}px Arial`;
-  ctx.fillText((title || "YOUR RUN").toUpperCase(), w * 0.075, h * 0.14);
+  ctx.font = `${theme === "light" ? 700 : 800} ${w * 0.085}px Arial`;
+  ctx.fillText(
+    (title || "YOUR RUN").toUpperCase(),
+    w * 0.075,
+    h * 0.14
+  );
 
   ctx.fillStyle = muted;
   ctx.font = `500 ${w * 0.035}px Arial`;
 
-  const subtitleLines = (subtitle || "YOUR RUN. YOUR FILM.").split("\n");
+  const subtitleLines = (
+    subtitle || "YOUR RUN. YOUR FILM."
+  ).split("\n");
 
   subtitleLines.slice(0, 2).forEach((line, index) => {
-    ctx.fillText(line.toUpperCase(), w * 0.075, h * (0.17 + index * 0.04));
+    ctx.fillText(
+      line.toUpperCase(),
+      w * 0.075,
+      h * (0.17 + index * 0.04)
+    );
   });
 
   ctx.restore();
 
+  // Animated route
   if (a && a.points.length > 1 && t > 0) {
     const pts = a.points;
 
@@ -898,27 +972,39 @@ function paint(ctx, w, h, a, t, theme, accent, title, subtitle, showHead = true)
     const pad = w * 0.17;
     const top = h * 0.23;
     const bottom = h * 0.68;
+
     const usableW = w - pad * 2;
     const usableH = bottom - top;
 
-    const cos = Math.cos(((minY + maxY) / 2) * Math.PI / 180);
+    const cos = Math.cos(
+      ((minY + maxY) / 2) * Math.PI / 180
+    );
+
     const dx = (maxX - minX) * cos || 1e-7;
     const dy = maxY - minY || 1e-7;
-    const scale = Math.min(usableW / dx, usableH / dy);
+
+    const scale = Math.min(
+      usableW / dx,
+      usableH / dy
+    );
 
     const cx = (minX + maxX) / 2;
     const cy = (minY + maxY) / 2;
 
     const xy = (p) => [
       w / 2 + (p.lon - cx) * cos * scale,
-      h * 0.455 - (p.lat - cy) * scale,
+      h * 0.455 - (p.lat - cy) * scale
     ];
 
-    const targetDistance = a.distance * Math.min(1, Math.max(0, t));
+    const targetDistance =
+      a.distance * Math.min(1, Math.max(0, t));
 
     let idx = 0;
 
-    while (idx < pts.length - 1 && pts[idx + 1].d <= targetDistance) {
+    while (
+      idx < pts.length - 1 &&
+      pts[idx + 1].d <= targetDistance
+    ) {
       idx++;
     }
 
@@ -928,22 +1014,37 @@ function paint(ctx, w, h, a, t, theme, accent, title, subtitle, showHead = true)
     const segmentDistance = next.d - previous.d;
 
     const ratio = segmentDistance > 0
-      ? Math.max(0, Math.min(1, (targetDistance - previous.d) / segmentDistance))
+      ? Math.max(
+          0,
+          Math.min(
+            1,
+            (targetDistance - previous.d) / segmentDistance
+          )
+        )
       : 0;
 
     const currentPoint = {
-      lat: previous.lat + (next.lat - previous.lat) * ratio,
-      lon: previous.lon + (next.lon - previous.lon) * ratio,
+      lat:
+        previous.lat +
+        (next.lat - previous.lat) * ratio,
+
+      lon:
+        previous.lon +
+        (next.lon - previous.lon) * ratio
     };
 
     const currentXY = xy(currentPoint);
 
+    // Route stroke — no glow
     ctx.save();
+
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
+
     ctx.beginPath();
 
     const firstXY = xy(pts[0]);
+
     ctx.moveTo(firstXY[0], firstXY[1]);
 
     for (let i = 1; i <= idx; i++) {
@@ -953,31 +1054,162 @@ function paint(ctx, w, h, a, t, theme, accent, title, subtitle, showHead = true)
 
     ctx.lineTo(currentXY[0], currentXY[1]);
 
-    ctx.strokeStyle = accent;
+    ctx.strokeStyle = routeColor;
     ctx.lineWidth = w * 0.013;
-    ctx.shadowColor = accent;
-    ctx.shadowBlur = w * 0.025;
+
+    ctx.shadowColor = "transparent";
+    ctx.shadowBlur = 0;
+
     ctx.stroke();
+
     ctx.restore();
 
+    // Moving route head
     if (showHead && t > 0) {
       ctx.save();
 
       ctx.beginPath();
-      ctx.arc(currentXY[0], currentXY[1], w * 0.018, 0, Math.PI * 2);
-      ctx.fillStyle = accent;
-      ctx.shadowColor = accent;
-      ctx.shadowBlur = w * 0.025;
-      ctx.fill();
 
-      ctx.beginPath();
-      ctx.arc(currentXY[0], currentXY[1], w * 0.008, 0, Math.PI * 2);
-      ctx.fillStyle = "#ffffff";
+      ctx.arc(
+        currentXY[0],
+        currentXY[1],
+        w * 0.018,
+        0,
+        Math.PI * 2
+      );
+
+      ctx.fillStyle = routeColor;
+      ctx.shadowColor = "transparent";
+      ctx.shadowBlur = 0;
+
       ctx.fill();
 
       ctx.restore();
     }
   }
+
+  // Running statistics
+  const distance = a
+    ? (a.distance / 1000) * t
+    : 0;
+
+  const elapsed = a
+    ? a.duration * t
+    : 0;
+
+  const pace = a?.pace ?? 0;
+
+  const cardY = h * 0.745;
+
+  ctx.save();
+
+  // Outline only — no panel background
+  ctx.strokeStyle = routeColor;
+  ctx.lineWidth = w * 0.002;
+
+  roundStroke(
+    ctx,
+    w * 0.07,
+    cardY,
+    w * 0.86,
+    h * 0.16,
+    w * 0.025
+  );
+
+  // Labels
+  ctx.fillStyle = muted;
+  ctx.font = `600 ${w * 0.027}px Arial`;
+  ctx.textAlign = "left";
+
+  ctx.fillText(
+    "DISTANCE",
+    w * 0.105,
+    cardY + h * 0.045
+  );
+
+  ctx.fillText(
+    "TIME",
+    w * 0.55,
+    cardY + h * 0.045
+  );
+
+  // Distance
+  ctx.fillStyle = fg;
+  ctx.font = `800 ${w * 0.095}px Arial`;
+
+  ctx.fillText(
+    distance.toFixed(2),
+    w * 0.105,
+    cardY + h * 0.095
+  );
+
+  // Time
+  ctx.font = `800 ${w * 0.075}px Arial`;
+
+  ctx.fillText(
+    fmtTime(elapsed),
+    w * 0.55,
+    cardY + h * 0.095
+  );
+
+  // Units
+  ctx.fillStyle = muted;
+  ctx.font = `600 ${w * 0.027}px Arial`;
+
+  ctx.fillText(
+    "KM",
+    w * 0.105,
+    cardY + h * 0.12
+  );
+
+  ctx.fillText(
+    "AVG PACE",
+    w * 0.105,
+    cardY + h * 0.145
+  );
+
+  // Pace
+  ctx.fillStyle = fg;
+  ctx.font = `700 ${w * 0.04}px Arial`;
+
+  ctx.fillText(
+    a ? fmtPace(pace) + " /KM" : "—",
+    w * 0.3,
+    cardY + h * 0.145
+  );
+
+  // Footer line
+  ctx.fillStyle = routeColor;
+
+  ctx.fillRect(
+    w * 0.075,
+    h * 0.94,
+    w * 0.85,
+    h * 0.004
+  );
+
+  // Footer text
+  ctx.fillStyle = muted;
+  ctx.font = `600 ${w * 0.026}px Arial`;
+
+  ctx.textAlign = "left";
+
+  ctx.fillText(
+    "YOUR RUN. YOUR ROUTE. YOUR STORY.",
+    w * 0.075,
+    h * 0.97
+  );
+
+  ctx.textAlign = "right";
+
+  ctx.fillText(
+    "RUNFRAME",
+    w * 0.925,
+    h * 0.97
+  );
+
+  ctx.restore();
+}
 
   const distance = a ? (a.distance / 1000) * t : 0;
   const elapsed = a ? a.duration * t : 0;
