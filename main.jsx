@@ -592,20 +592,107 @@ const [exportResult, setExportResult] = useState(null);const [title, setTitle] =
               </div>
             </div>
 
-            <div className="field">
-              <label>Accent color</label>
+     <div className="field color-setting">
+  <label>Chroma background</label>
 
-              <div className="colors">
-                {["#b9ff36", "#55d9ff", "#ff735c", "#c69cff", "#ffffff"].map((c) => (
-                  <button
-                    key={c}
-                    className={accent === c ? "chosen" : ""}
-                    style={{ background: c }}
-                    onClick={() => setAccent(c)}
-                  />
-                ))}
-              </div>
-            </div>
+  <div className="color-row">
+    <div className="colors">
+      {[
+        "#0000ff",
+        "#ff00ff",
+        "#ff0000",
+        "#00ffff",
+        "#ffff00"
+      ].map((c) => (
+        <button
+          key={c}
+          aria-label={`Background ${c}`}
+          className={backgroundColor === c ? "chosen" : ""}
+          style={{ background: c }}
+          onClick={() => setBackgroundColor(c)}
+        />
+      ))}
+    </div>
+
+    <input
+      className="color-picker"
+      type="color"
+      value={backgroundColor}
+      aria-label="Custom chroma background"
+      onChange={(e) => setBackgroundColor(e.target.value)}
+    />
+  </div>
+
+  <small className="field-note">
+    Default blue · solid chroma color
+  </small>
+</div>
+
+<div className="field color-setting">
+  <label>Route color</label>
+
+  <div className="color-row">
+    <div className="colors">
+      {[
+        "#ffffff",
+        "#00ffff",
+        "#ffff00",
+        "#ff4d4d",
+        "#ff00ff",
+        "#b9ff36"
+      ].map((c) => (
+        <button
+          key={c}
+          aria-label={`Route ${c}`}
+          className={routeColor === c ? "chosen" : ""}
+          style={{ background: c }}
+          onClick={() => setRouteColor(c)}
+        />
+      ))}
+    </div>
+
+    <input
+      className="color-picker"
+      type="color"
+      value={routeColor}
+      aria-label="Custom route color"
+      onChange={(e) => setRouteColor(e.target.value)}
+    />
+  </div>
+</div>
+
+<div className="field color-setting">
+  <label>Text & statistics color</label>
+
+  <div className="color-row">
+    <div className="colors">
+      {[
+        "#ffffff",
+        "#00ffff",
+        "#ffff00",
+        "#ff4d4d",
+        "#ff00ff",
+        "#b9ff36"
+      ].map((c) => (
+        <button
+          key={c}
+          aria-label={`Text ${c}`}
+          className={textColor === c ? "chosen" : ""}
+          style={{ background: c }}
+          onClick={() => setTextColor(c)}
+        />
+      ))}
+    </div>
+
+    <input
+      className="color-picker"
+      type="color"
+      value={textColor}
+      aria-label="Custom text color"
+      onChange={(e) => setTextColor(e.target.value)}
+    />
+  </div>
+</div>
 
             <div className="field">
               <label>Video title</label>
