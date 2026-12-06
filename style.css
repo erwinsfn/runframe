@@ -759,3 +759,91 @@ footer {
   .map { height: 190px; }
   footer { gap: 15px; font-size: 8px; line-height: 1.6; }
 }
+
+
+
+/* RUNFRAME CHROMA COLOR CONTROLS */
+
+.color-setting .color-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+}
+
+.color-setting .colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+
+.color-setting .colors button {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  border: 2px solid rgba(255,255,255,.25);
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.color-setting .colors button.chosen {
+  outline: 2px solid #b9ff36;
+  outline-offset: 3px;
+}
+
+.color-picker {
+  width: 38px !important;
+  height: 34px !important;
+  padding: 3px !important;
+  border-radius: 8px !important;
+  flex: 0 0 38px;
+  cursor: pointer;
+}
+
+.format-note {
+  padding: 12px;
+  color: #dce6d6;
+  background: #111812;
+  border: 1px solid #2b382b;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.export-ready {
+  margin-top: 14px;
+  padding: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: rgba(185,255,54,.06);
+  border: 1px solid rgba(185,255,54,.2);
+  border-radius: 10px;
+}
+
+.export-ready b {
+  color: #caff65;
+  font-size: 11px;
+}
+
+.export-ready small {
+  color: #9da995;
+  overflow-wrap: anywhere;
+  font-size: 9px;
+}
+
+.save-video {
+  min-height: 42px;
+  margin-top: 3px;
+  color: #10160b;
+  background: #b9ff36;
+  border: 0;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.save-video:hover {
+  background: #caff65;
+}
