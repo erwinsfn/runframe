@@ -98,8 +98,10 @@ function App() {
   const [error, setError] = useState("");
   const [duration, setDuration] = useState(30);
   const [style, setStyle] = useState("night");
-  const [accent, setAccent] = useState("#b9ff36");
-  const [title, setTitle] = useState("MORNING RUN");
+  const [backgroundColor, setBackgroundColor] = useState("#0000ff");
+const [routeColor, setRouteColor] = useState("#ffffff");
+const [textColor, setTextColor] = useState("#ffffff");
+const [exportResult, setExportResult] = useState(null);const [title, setTitle] = useState("MORNING RUN");
   const [subtitle, setSubtitle] = useState("YOUR RUN.\nYOUR FILM.");
   const [isExport, setIsExport] = useState(false);
   const [progress, setProgress] = useState(0);
